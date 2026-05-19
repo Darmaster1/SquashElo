@@ -1,0 +1,99 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Player {
+  id                   String   @id @default(cuid())
+  name                 String   @unique
+  profilePicUrl        String?
+  
+  // ELO Ratings
+  singlesElo           Float    @default(1200)
+  doublesElo           Float    @default(1200)
+  peakSinglesElo       Float    @default(1200)
+  peakDoublesElo       Float    @default(1200)
+
+  // Overall Stats
+  totalSinglesMatches  Int      @default(0)
+  totalDoublesMatches  Int      @default(0)
+  singlesWins          Int      @default(0)
+  singlesLosses        Int      @default(0)
+  doublesWins          Int      @default(0)
+  doublesLosses        Int      @default(0)
+
+  // Streaks
+  currentSinglesStreak Int      @default(0)
+  currentDoublesStreak Int      @default(0)
+  longestSinglesStreak Int      @default(0)
+  longestDoublesStreak Int      @default(0)
+
+  // Advanced Stats
+  momentumScore        Float    @default(0)
+  shutoutCount         Int      @default(0)
+  dominanceRating      Float    @default(0)
+
+  // Relationships
+  singlesMatchesWon    Match[]  @relation("SinglesWinner")
+  singlesMatchesLost   Match[]  @relation("SinglesLoser")
+  
+  teams                DoublesTeamPlayer[]
+  
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model Match {
+  id             String   @id @default(cuid())
+  matchType      String   // "SINGLES" or "DOUBLES"
+  format         String   // "SINGLE", "BO3", "BO5"
+  tag            String   @default("RANKED") // "CASUAL", "RANKED", "TOURNAMENT"
+  
+  // For Singles
+  winnerId       String?
+  loserId        String?
+  singlesWinner  Player?  @relation("SinglesWinner", fields: [winnerId], references: [id])
+  singlesLoser   Player?  @relation("SinglesLoser", fields: [loserId], references: [id])
+  
+  // For Doubles
+  winningTeamId  String?
+  losingTeamId   String?
+  winningTeam    DoublesTeam? @relation("DoublesWinner", fields: [winningTeamId], references: [id])
+  losingTeam     DoublesTeam? @relation("DoublesLoser", fields: [losingTeamId], references: [id])
+
+  // Results
+  winnerGamesWon Int
+  loserGamesWon  Int
+  scores         String?  // JSON string e.g. "[{w: 11, l: 8}, {w: 11, l: 9}]"
+  
+  // ELO Changes
+  eloChange      Float    @default(0)
+
+  createdAt      DateTime @default(now())
+}
+
+model DoublesTeam {
+  id          String   @id @default(cuid())
+  
+  players     DoublesTeamPlayer[]
+
+  matchesWon  Match[]  @relation("DoublesWinner")
+  matchesLost Match[]  @relation("DoublesLoser")
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model DoublesTeamPlayer {
+  teamId      String
+  playerId    String
+  
+  team        DoublesTeam @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  player      Player      @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, playerId])
+}
