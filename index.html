@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Squash ELO">
+<meta name="theme-color" content="#0e3d2a">
+<title>Squash ELO</title>
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+
+<!-- PWA Install Prompt Banner -->
+<div class="pwa-banner" id="pwaBanner" style="display:none">
+  <span>📲 <strong>Install Squash ELO</strong> on your home screen for instant court-side access.</span>
+  <button class="btn btn-p btn-xs" id="btnPwaInstall">Install App</button>
+  <button class="btn btn-ghost btn-xs" id="btnPwaDismiss">Later</button>
+</div>
+
+<!-- Desktop Header -->
+<header class="hdr" id="appHdr" style="display:none">
+  <div class="hdr-in">
+    <div class="logo"><span class="logo-ico">🏸</span>Squash ELO</div>
+    <span class="grp-pill" id="grpBadge">—</span>
+    <span class="sync-pill local" id="syncBadge" title="Storage status">💾 Local</span>
+    <nav><ul class="nav" id="navTabs">
+      <li><button data-pg="home" class="on">Home</button></li>
+      <li><button data-pg="play">Play</button></li>
+      <li><button data-pg="stats">Stats</button></li>
+      <li><button data-pg="legends">Legends</button></li>
+    </ul></nav>
+  </div>
+</header>
+
+<!-- Mobile Bottom Nav -->
+<nav class="bnav" id="appBnav" style="display:none">
+  <div class="bnav-in">
+    <button class="bnav-btn on" data-pg="home"><span class="bnav-ico">🏠</span><span class="bnav-lbl">Home</span></button>
+    <button class="bnav-btn" data-pg="play"><span class="bnav-ico">🎾</span><span class="bnav-lbl">Play</span></button>
+    <button class="bnav-btn" data-pg="stats"><span class="bnav-ico">📊</span><span class="bnav-lbl">Stats</span></button>
+    <button class="bnav-btn" data-pg="legends"><span class="bnav-ico">🏆</span><span class="bnav-lbl">Legends</span></button>
+  </div>
+</nav>
+
+<div class="view-banner" id="viewBanner" style="display:none">👁️ <strong>View-Only</strong> — Changes are not saved.</div>
+
+<main class="main" id="mainWrap">
+
+<!-- WELCOME -->
+<section id="welcomeScr" class="wlc-wrap">
+  <div class="wlc-card">
+    <div class="wlc-badge">🏸</div>
+    <h1>Squash ELO</h1>
+    <p class="sub">Track ratings, record matches, crown the champion.</p>
+    <div class="col" style="gap:10px;margin-bottom:14px;">
+      <div class="fg"><label for="newName">Group Name</label><input type="text" id="newName" placeholder="e.g. Friday Squash Club" maxlength="50"/></div>
+      <div class="fg"><label for="newSlug">Group Code</label><input type="text" id="newSlug" placeholder="friday-squash-club" maxlength="40"/></div>
+      <div class="fg"><label for="newAdminPin">Admin PIN (Optional — protects edits &amp; resets)</label><input type="password" id="newAdminPin" placeholder="e.g. 1234" maxlength="12" inputmode="numeric"/></div>
+    </div>
+    <button class="btn btn-p" id="btnCreate" style="width:100%">Create Group →</button>
+    <div style="margin-top:12px;border-top:1px solid var(--bdr-dim);padding-top:12px;">
+      <div class="row ae">
+        <div class="fg" style="flex:1"><label for="joinSlug">Or Open Existing Group Code</label><input type="text" id="joinSlug" placeholder="enter-group-code" maxlength="40"/></div>
+        <button class="btn btn-o" id="btnJoinSlug">Open</button>
+      </div>
+    </div>
+    <div id="existingSec" style="display:none;margin-top:22px;">
+      <div style="display:flex;align-items:center;gap:9px;margin-bottom:12px;">
+        <div style="flex:1;height:1px;background:var(--bdr)"></div>
+        <span style="font-size:.64rem;font-weight:800;text-transform:uppercase;letter-spacing:.8px;color:var(--txt3)">Your Groups</span>
+        <div style="flex:1;height:1px;background:var(--bdr)"></div>
+      </div>
+      <div id="existingList"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ── HOME: Players + Leaderboard ── -->
+<section class="pg" id="pg-home" style="display:none">
+  <div id="pendingBannerWrap"></div>
+
+  <div class="card" id="addPlayerCard">
+    <div class="card-title">
+      <span>Add Player</span>
+      <div class="row" style="gap:6px;">
+        <button class="btn btn-ghost btn-xs" id="btnOpenSettings">⚙️ Settings</button>
+        <button class="btn btn-o btn-xs" id="btnOpenPayments">💳 Club Fees</button>
+      </div>
+    </div>
+    <div class="row ae">
+      <div class="fg" style="flex:2;min-width:170px;"><label for="newPlayerName">Name</label><input type="text" id="newPlayerName" placeholder="Enter name…" maxlength="40"/></div>
+      <button class="btn btn-p" id="btnAddPlayer">Add</button>
+    </div>
+  </div>
+
+  <div class="pgrid" id="playerGrid"></div>
+  <div class="empty" id="emptyPlayers" style="display:none"><div class="empty-ico">🏸</div><p class="empty-txt">No players yet. Add your first player above.</p></div>
+
+  <div style="margin-top:18px;">
+    <div class="row" style="align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+      <h3 style="font-weight:800;font-size:.97rem">Leaderboard</h3>
+      <div class="row" style="align-items:center;gap:8px;">
+        <button class="btn btn-wa btn-sm" id="btnWaLeaderboard" title="Share standings to WhatsApp">💬 WhatsApp Standings</button>
+        <div class="tgl" id="lbTypeToggle">
+          <button class="tgl-btn on" data-lt="singles">Singles</button>
+          <button class="tgl-btn" data-lt="doubles">Doubles</button>
+        </div>
+      </div>
+    </div>
+    <div class="tbl-wrap" id="lbWrap">
+      <table><thead><tr><th class="rank-c">#</th><th>Player</th><th id="lbEloHdr">Singles ELO</th><th id="lbOtherHdr" style="color:var(--txt3)">Doubles ELO</th><th>M</th><th>W–L</th><th>Win%</th><th>Streak</th></tr></thead>
+      <tbody id="lbBody"></tbody></table>
+    </div>
+    <div class="empty" id="emptyLb" style="display:none"><div class="empty-ico">🏆</div><p class="empty-txt">No players yet.</p></div>
+  </div>
+
+  <div class="share-bar" id="shareBar" style="margin-top:14px;"></div>
+  <div class="data-acts" id="dataActs">
+    <button class="btn btn-ghost btn-sm" id="btnExport">Export JSON</button>
+    <button class="btn btn-ghost btn-sm" id="btnImport">Import JSON</button>
+    <input type="file" id="importFile" accept=".json" style="display:none"/>
+    <div class="spacer"></div>
+    <button class="btn btn-ghost btn-sm" id="btnSwitch">← Switch</button>
+    <button class="btn btn-danger btn-sm" id="btnReset">Reset</button>
+    <button class="btn btn-danger btn-sm" id="btnDelGroup">Delete</button>
+  </div>
+</section>
+
+<!-- ── PLAY: Record + Matchups + Sessions + Tournaments ── -->
+<section class="pg" id="pg-play" style="display:none">
+  <div class="pill-nav">
+    <button class="pill on" data-ps="record">🎾 Record</button>
+    <button class="pill" data-ps="matchups">⚖️ Matchups</button>
+    <button class="pill" data-ps="sessions">🗓 Sessions</button>
+    <button class="pill" data-ps="tournaments">🏆 Tournaments</button>
+  </div>
+
+  <div id="ps-record">
+    <div id="pendingPlayWrap"></div>
+    <div class="card">
+      <div class="card-title">
+        <span>Record Match</span>
+        <div class="tgl" id="entryModeToggle">
+          <button class="tgl-btn on" data-em="quick">⚡ Quick Score</button>
+          <button class="tgl-btn" data-em="detailed">🎯 Point-by-Point</button>
+        </div>
+      </div>
+      <div class="row" style="gap:16px;margin-bottom:14px;">
+        <div>
+          <div class="slabel" style="margin-top:0">Type</div>
+          <div class="tgl" id="typeToggle">
+            <button class="tgl-btn on" data-t="singles">Singles</button>
+            <button class="tgl-btn" data-t="doubles">Doubles</button>
+          </div>
+        </div>
+        <div>
+          <div class="slabel" style="margin-top:0">Format</div>
+          <div class="tgl" id="fmtToggle">
+            <button class="tgl-btn" data-f="bo5">Best of 5</button>
+            <button class="tgl-btn on" data-f="bo3">Best of 3</button>
+            <button class="tgl-btn" data-f="single">Single Game</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="singlesForm">
+        <div class="slabel">Players</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="fg"><label for="sPA">Player A</label><select id="sPA"><option value="">— Select —</option></select></div>
+          <div class="fg"><label for="sPB">Player B</label><select id="sPB"><option value="">— Select —</option></select></div>
+        </div>
+        <div class="slabel" id="sScoreLbl">Quick Final Score</div>
+        <div id="sQuickWrap"></div>
+        <div class="game-grid" id="sGames" style="display:none"></div>
+      </div>
+
+      <div id="doublesForm" style="display:none">
+        <div class="slabel">Teams</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="team-box">
+            <div class="team-lbl">⚔ Team A</div>
+            <div class="col">
+              <div class="fg"><label for="dA1">A1</label><select id="dA1"><option value="">— Select —</option></select></div>
+              <div class="fg"><label for="dA2">A2</label><select id="dA2"><option value="">— Select —</option></select></div>
+            </div>
+          </div>
+          <div class="team-box">
+            <div class="team-lbl">🛡 Team B</div>
+            <div class="col">
+              <div class="fg"><label for="dB1">B1</label><select id="dB1"><option value="">— Select —</option></select></div>
+              <div class="fg"><label for="dB2">B2</label><select id="dB2"><option value="">— Select —</option></select></div>
+            </div>
+          </div>
+        </div>
+        <div class="slabel" id="dScoreLbl">Quick Final Score</div>
+        <div id="dQuickWrap"></div>
+        <div class="game-grid" id="dGames" style="display:none"></div>
+      </div>
+
+      <div class="row ae" style="margin-top:14px;">
+        <div class="fg" style="max-width:160px;"><label for="matchDate">Date</label><input type="date" id="matchDate"/></div>
+      </div>
+      <div style="margin-top:14px;"><button class="btn btn-p" id="btnRecord" style="min-width:200px;">Record &amp; Update ELO</button></div>
+      <div id="recordResult"></div>
+    </div>
+    <div class="info">
+      <strong>Singles &amp; Doubles ELO tracked separately.</strong> &nbsp;·&nbsp; <strong>⚡ Quick Score:</strong> Log in under 15s, or switch to Point-by-Point for <strong>💀 7-Nil (+15)</strong> &amp; <strong>📊 Point Diff</strong>. &nbsp;·&nbsp; <strong>🔥 Streak (+3×N)</strong> &nbsp;·&nbsp; <strong>🐶 Underdog</strong> &nbsp;·&nbsp; <strong>🛡️ Provisional K</strong> protects veterans vs newcomers (&lt;5 matches).
+    </div>
+  </div>
+
+  <!-- Balanced Doubles Matchup Generator -->
+  <div id="ps-matchups" style="display:none">
+    <div class="card">
+      <div class="card-title">
+        <span>⚖️ Balanced Doubles Matchup Generator</span>
+        <div class="row" style="gap:6px;">
+          <button class="btn btn-ghost btn-xs" id="btnMuAll">Select All</button>
+          <button class="btn btn-ghost btn-xs" id="btnMuClear">Clear</button>
+        </div>
+      </div>
+      <p style="font-size:.76rem;color:var(--txt2);margin-bottom:8px;">Tap 4 or more players on court today. Pairings are balanced using live <strong>Doubles ELO</strong>.</p>
+      <div class="mu-chip-pool" id="muPlayerPool"></div>
+      <button class="btn btn-p" id="btnGenMatchups">Generate Fair Court Pairings</button>
+      <div id="muResults" style="margin-top:14px;"></div>
+    </div>
+  </div>
+
+  <div id="ps-sessions" style="display:none"><div id="sessionsWrap"></div></div>
+
+  <div id="ps-tournaments" style="display:none">
+    <div id="tourListView">
+      <div class="card" id="tourCreateCard">
+        <div class="card-title">Create Tournament <span style="font-size:.72rem;font-weight:500;color:var(--txt3)">— double elimination (2 losses = out)</span></div>
+        <div class="tour-create-form">
+          <div class="row">
+            <div class="fg" style="flex:2;min-width:180px;"><label for="tNewName">Name</label><input type="text" id="tNewName" placeholder="e.g. Summer Smash 2026" maxlength="50"/></div>
+            <div class="fg"><label>Type</label><div class="tgl" id="tTypeToggle"><button class="tgl-btn on" data-tt="singles">Singles</button><button class="tgl-btn" data-tt="doubles">Doubles</button></div></div>
+            <div class="fg"><label>Format</label><div class="tgl" id="tFmtToggle"><button class="tgl-btn" data-tf="bo5">BO5</button><button class="tgl-btn on" data-tf="bo3">BO3</button><button class="tgl-btn" data-tf="single">1G</button></div></div>
+          </div>
+          <div id="tSinglesPicker">
+            <div class="slabel">Participants (min 3)</div>
+            <div class="row" style="align-items:center"><div class="fg" style="max-width:220px"><select id="tAddPlayerSel"><option value="">— Add player —</option></select></div><button class="btn btn-o btn-sm" id="tAddPlayerBtn">+ Add</button></div>
+            <div class="tour-participants-list" id="tParticipantsList"></div>
+          </div>
+          <div id="tDoublesPicker" style="display:none">
+            <div class="slabel">Teams (min 3 teams)</div>
+            <div class="row ae"><div class="fg" style="max-width:180px"><label>P1</label><select id="tTeamP1"><option value="">— Select —</option></select></div><div class="fg" style="max-width:180px"><label>P2</label><select id="tTeamP2"><option value="">— Select —</option></select></div><button class="btn btn-o btn-sm" id="tAddTeamBtn">+ Add Team</button></div>
+            <div class="tour-participants-list" id="tTeamsList"></div>
+          </div>
+          <div><button class="btn btn-p" id="btnCreateTournament">Create Tournament →</button></div>
+          <div id="tCreateError"></div>
+        </div>
+      </div>
+      <div class="slabel">All Tournaments</div>
+      <div id="tourList"></div>
+      <div class="empty" id="emptyTours" style="display:none"><div class="empty-ico">🏆</div><p class="empty-txt">No tournaments yet.</p></div>
+    </div>
+    <div id="tourDetailView" style="display:none"></div>
+  </div>
+</section>
+
+<!-- ── STATS: History + Analytics ── -->
+<section class="pg" id="pg-stats" style="display:none">
+  <div class="pill-nav">
+    <button class="pill on" data-ss="history">📋 History</button>
+    <button class="pill" data-ss="rivals">👑 Rivals</button>
+    <button class="pill" data-ss="road">🚀 Road #1</button>
+    <button class="pill" data-ss="prob">📊 Odds</button>
+    <button class="pill" data-ss="streaks">🔥 Streaks</button>
+    <button class="pill" data-ss="milestones">🎯 Milestones</button>
+    <button class="pill" data-ss="similar">🧬 Similarity</button>
+    <button class="pill" data-ss="momentum">📈 Momentum</button>
+    <button class="pill" data-ss="consistency">⚖️ Consistency</button>
+    <button class="pill" data-ss="formats">🎮 Formats</button>
+  </div>
+  <div id="ss-history">
+    <p id="histCount" style="font-size:.73rem;color:var(--txt3);margin-bottom:8px;"></p>
+    <div class="tbl-wrap" id="histWrap"><table><thead><tr><th>Date</th><th>Type</th><th>Fmt</th><th>Result</th><th>Scores</th><th>Pts</th><th>ELO Δ</th><th>Bonuses</th><th id="histActCol"></th></tr></thead><tbody id="histBody"></tbody></table></div>
+    <div class="empty" id="emptyHist" style="display:none"><div class="empty-ico">📋</div><p class="empty-txt">No matches yet.</p></div>
+  </div>
+  <div id="ss-rivals" style="display:none"><div id="an-rivals"></div></div>
+  <div id="ss-road" style="display:none"><div id="an-road"></div></div>
+  <div id="ss-prob" style="display:none"><div id="an-prob"></div></div>
+  <div id="ss-streaks" style="display:none"><div id="an-streaks"></div></div>
+  <div id="ss-milestones" style="display:none"><div id="an-milestones"></div></div>
+  <div id="ss-similar" style="display:none"><div id="an-similar"></div></div>
+  <div id="ss-momentum" style="display:none"><div id="an-momentum"></div></div>
+  <div id="ss-consistency" style="display:none"><div id="an-consistency"></div></div>
+  <div id="ss-formats" style="display:none"><div id="an-formats"></div></div>
+</section>
+
+<!-- ── LEGENDS: HoF + Throne + GOAT + Awards + Graveyard + H2H + Teams ── -->
+<section class="pg" id="pg-legends" style="display:none">
+  <div class="pill-nav">
+    <button class="pill on" data-ls="hof">🏆 Hall of Fame</button>
+    <button class="pill" data-ls="throne">👑 Throne</button>
+    <button class="pill" data-ls="goat">🐐 GOAT</button>
+    <button class="pill" data-ls="awards">🏅 Awards</button>
+    <button class="pill" data-ls="graveyard">☠️ Graveyard</button>
+    <button class="pill" data-ls="h2h">⚔ H2H</button>
+    <button class="pill" data-ls="teams">🤝 Teams</button>
+  </div>
+  <div id="ls-hof"><div class="hof-grid" id="hofGrid"></div></div>
+  <div id="ls-throne" style="display:none"><div id="throneWrap"></div></div>
+  <div id="ls-goat" style="display:none"><div id="goatWrap"></div></div>
+  <div id="ls-awards" style="display:none">
+    <div class="award-grid" id="awardGrid"></div>
+    <p id="awardWeekNote" style="font-size:.7rem;color:var(--txt3);margin-top:3px;"></p>
+  </div>
+  <div id="ls-graveyard" style="display:none"><div id="graveyardWrap"></div></div>
+  <div id="ls-h2h" style="display:none">
+    <div class="card">
+      <div class="card-title">⚔ Head-to-Head Records</div>
+      <p style="font-size:.74rem;color:var(--txt2);margin-bottom:10px;">Wins–Losses across all match types. Green = winning record.</p>
+      <div class="tgl" id="h2hTypeToggle" style="margin-bottom:12px;">
+        <button class="tgl-btn on" data-ht="all">All</button>
+        <button class="tgl-btn" data-ht="singles">Singles</button>
+        <button class="tgl-btn" data-ht="doubles">Doubles</button>
+      </div>
+      <div id="h2hWrap"></div>
+    </div>
+  </div>
+  <div id="ls-teams" style="display:none">
+    <div class="card"><div class="card-title">🤝 Doubles Partnerships</div><div id="pshipsWrap"></div></div>
+    <div class="card"><div class="card-title">Toughest Opponents</div><div id="bestAgainstWrap"></div></div>
+  </div>
+</section>
+
+<!-- ── PROFILE ── -->
+<section class="pg" id="pg-profile" style="display:none">
+  <button class="profile-back btn btn-ghost btn-sm" id="btnProfileBack" style="margin-bottom:14px;">← Back</button>
+  <div id="profileWrap"></div>
+</section>
+
+</main>
+
+<!-- Transparent Modal (ELO Breakdown / Group Settings / Razorpay Fees) -->
+<div class="modal-backdrop" id="appModal">
+  <div class="modal-card">
+    <div class="modal-hdr">
+      <div class="modal-title" id="modalTitle">Details</div>
+      <button class="modal-close" id="modalClose" aria-label="Close">×</button>
+    </div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<!-- Supabase JS v2 (loads when online; offline PWA falls back cleanly) -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="./config.js"></script>
+<script src="./js/elo.js"></script>
+<script src="./js/db.js"></script>
+<script src="./js/whatsapp.js"></script>
+<script src="./js/payments.js"></script>
+<script src="./js/app.js"></script>
+</body>
+</html>
