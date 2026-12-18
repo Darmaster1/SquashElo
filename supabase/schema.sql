@@ -117,6 +117,12 @@ alter table public.matches enable row level security;
 alter table public.tournaments enable row level security;
 alter table public.payments enable row level security;
 
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete
+  on public.groups, public.players, public.matches, public.tournaments
+  to anon, authenticated;
+grant select on public.payments to anon, authenticated;
+
 -- Public/anon group access (groups are isolated by private unguessable slug)
 create policy "groups_rw" on public.groups for all to anon, authenticated using (true) with check (true);
 create policy "players_rw" on public.players for all to anon, authenticated using (true) with check (true);
