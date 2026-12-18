@@ -1206,6 +1206,7 @@
     S.viewMode = mode === 'view';
     S.confirmTarget = confirmMid || null;
     S.urlData = null;
+    showGroupLoading();
 
     if (enc) {
       try {
@@ -1219,7 +1220,26 @@
     }
 
     if (!S.urlData) {
-      const loaded = await DB.loadGroup(slug);
+      let loaded;
+      let timeoutId;
+      try {
+        loaded = await Promise.race([
+          DB.loadGroup(slug),
+          new Promise((_, reject) => {
+            timeoutId = setTimeout(() => reject(new Error('Cloud group load timed out')), 12000);
+          }),
+        ]);
+      } catch (error) {
+        console.error('Could not load shared group:', error);
+        showGroupLoadError();
+        return;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+      if (loaded.offlineFallback && S.viewMode) {
+        showGroupLoadError();
+        return;
+      }
       S.storageSource = loaded.source;
       S.data = loaded.data;
       if (loaded.source === 'cloud' && !loaded.exists && !S.viewMode) {
@@ -1297,6 +1317,32 @@
         });
       }
     }
+  }
+
+  function showGroupLoading() {
+    const welcome = document.getElementById('welcomeScr');
+    welcome.style.display = 'flex';
+    welcome.innerHTML = `<div class="wlc-card">
+      <div class="wlc-badge">🏸</div>
+      <h1>Opening group…</h1>
+      <p class="sub">Loading the shared group's data.</p>
+    </div>`;
+  }
+
+  function showGroupLoadError() {
+    const welcome = document.getElementById('welcomeScr');
+    welcome.style.display = 'flex';
+    welcome.innerHTML = `<div class="wlc-card">
+      <div class="wlc-badge">⚠️</div>
+      <h1>Could not open group</h1>
+      <p class="sub">Could not load this group's cloud data. Check your connection and Supabase permissions, then try again.</p>
+      <button class="btn btn-p" id="btnRetryGroupLoad" style="width:100%">Try Again</button>
+    </div>`;
+    document.getElementById('appHdr').style.display = 'none';
+    document.getElementById('appBnav').style.display = 'none';
+    document.querySelectorAll('.pg').forEach((page) => (page.style.display = 'none'));
+    document.getElementById('viewBanner').style.display = 'none';
+    document.getElementById('btnRetryGroupLoad').addEventListener('click', () => location.reload());
   }
 
   function showWelcome() {
