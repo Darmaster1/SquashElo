@@ -9,8 +9,8 @@
 //    ONLY in Supabase Edge Function secrets, NEVER in this file.
 // ---------------------------------------------------------------------------
 window.SQUASH_CONFIG = {
-  SUPABASE_URL: 'https://izunivzthbvpbqiumxym.supabase.co',
-  SUPABASE_ANON_KEY: 'sb_publishable_wi_7C9C9adJlJTIxzcHWZA_TlCaO2Q6',
+  SUPABASE_URL: 'https://npclfgdezvqznzymmoqa.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_LKzqReB6Cn4FMd6SLNdXvw_jNYqnL1o',
   RAZORPAY_KEY_ID: '',
   DEFAULT_CURRENCY: 'INR',
   PROVISIONAL_MATCHES: 5,
