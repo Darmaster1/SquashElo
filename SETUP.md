@@ -1,6 +1,8 @@
-   # Squash ELO — Free-Tier Cloud, PWA & Razorpay Setup Guide
+   # Racket ELO — Free-Tier Cloud, PWA & Razorpay Setup Guide
 
 Everything runs on **$0/month free tiers** (no credit card required for Supabase, Netlify/Cloudflare Pages, or WhatsApp sharing).
+
+   Each group can track Squash, Badminton, Pickleball, Padel, Tennis, Racquetball, and Table Tennis with independent singles/doubles ratings, scoring profiles, and editable K factors.
 
 Even before setting up Supabase or Razorpay, opening `index.html` over a local server works immediately in **Local Mode** (`localStorage` + compressed `#d=` share links).
 
@@ -9,11 +11,12 @@ Even before setting up Supabase or Razorpay, opening `index.html` over a local s
 ## 1. Create Your Free Supabase Backend (2–3 minutes)
 1. Go to [https://supabase.com](https://supabase.com) and sign in with GitHub (Free Plan: 500 MB DB, 50K MAU, Realtime, Edge Functions).
 2. Click **New Project**, choose a region near your users (e.g. `ap-south-1` Mumbai), and create it.
-3. Open **SQL Editor** → paste the full contents of [`supabase/schema.sql`](supabase/schema.sql) → click **Run**.
-4. Open **Project Settings → API** and copy:
+3. Apply [`supabase/schema.sql`](supabase/schema.sql) in the **SQL Editor**, or from the repository root run `npx --yes supabase@latest db query --remote=<project-ref> --file supabase/schema.sql --yes` with the Supabase CLI authenticated. Confirm the project ref before running.
+4. Open **Authentication → Sign In / Providers** and enable **Anonymous Sign-Ins**. The app creates a persistent anonymous Supabase account in each browser; RLS grants access only to groups that account joins.
+5. Open **Project Settings → API** and copy:
    - **Project URL** (`https://xxxx.supabase.co`)
    - **anon public key**
-5. Paste both into [`config.js`](config.js):
+6. Paste both into [`config.js`](config.js):
    ```js
    window.SQUASH_CONFIG = {
      SUPABASE_URL: 'https://YOUR-PROJECT.supabase.co',
@@ -24,6 +27,7 @@ Even before setting up Supabase or Razorpay, opening `index.html` over a local s
      DEFAULT_UPI_ID: ''
    };
    ```
+   Generated group codes use a 10-character random suffix and grant access to that group. Treat them like invite credentials and share them only with intended participants. View-only mode restricts the interface but is not a separate database permission.
    *(Note: Supabase Free Tier pauses a project after 7 days of zero requests; clicking Restore in the dashboard wakes it up immediately, or active weekly groups keep it awake automatically.)*
 
 ---

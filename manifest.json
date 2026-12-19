@@ -1,7 +1,7 @@
 {
-  "name": "Squash ELO — Group Ladder & Match Tracker",
-  "short_name": "Squash ELO",
-  "description": "Private group-first Squash ELO tracker with singles & doubles pools, balanced matchups, WhatsApp sharing, and tournaments.",
+  "name": "Racket ELO — Multi-Sport Group Ladder",
+  "short_name": "Racket ELO",
+  "description": "Multi-sport group ladder for racket sports, with separate singles and doubles ELO, match tracking, sharing, and tournaments.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

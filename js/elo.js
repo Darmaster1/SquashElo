@@ -1,10 +1,67 @@
-// Squash ELO — Deterministic ELO Engine, Provisional K, Breakdown & Matchup Generator
+// Racket ELO — Deterministic ELO Engine, Provisional K, Breakdown & Matchup Generator
 (function (global) {
   'use strict';
 
   const typeKey = (type) => (type === 'doubles' ? 'elo_d' : 'elo_s');
-  const getPElo = (p, type) => (p ? (p[typeKey(type)] ?? 1000) : 1000);
-  const kFactor = (fmt) => (fmt === 'bo5' ? 40 : fmt === 'bo3' ? 32 : 20);
+  const defaultSport = (sportId) => sportId || 'squash';
+
+  function ensureSportRating(player, sportId, type) {
+    if (!player) return { elo: 1000, played: 0, wins: 0, losses: 0 };
+    const sport = defaultSport(sportId);
+    player.sport_ratings = player.sport_ratings || {};
+    player.sport_ratings[sport] = player.sport_ratings[sport] || {};
+    const legacy = sport === 'squash';
+    const key = type === 'doubles' ? 'doubles' : 'singles';
+    const eloKey = typeKey(type);
+    const statPrefix = type === 'doubles' ? 'd' : 's';
+    const current = player.sport_ratings[sport][key] || {};
+    player.sport_ratings[sport][key] = {
+      elo: current.elo ?? (legacy ? player[eloKey] : undefined) ?? 1000,
+      played: current.played ?? (legacy ? player[`mp_${statPrefix}`] : undefined) ?? 0,
+      wins: current.wins ?? (legacy ? player[`w_${statPrefix}`] : undefined) ?? 0,
+      losses: current.losses ?? (legacy ? player[`l_${statPrefix}`] : undefined) ?? 0,
+    };
+    return player.sport_ratings[sport][key];
+  }
+
+  function getPElo(player, type, sportId = 'squash') {
+    return ensureSportRating(player, sportId, type).elo;
+  }
+
+  function getTypeStats(player, type, sportId = 'squash') {
+    return ensureSportRating(player, sportId, type);
+  }
+
+  function getStats(player, sportId = 'squash') {
+    const singles = ensureSportRating(player, sportId, 'singles');
+    const doubles = ensureSportRating(player, sportId, 'doubles');
+    return {
+      matches_played: singles.played + doubles.played,
+      wins: singles.wins + doubles.wins,
+      losses: singles.losses + doubles.losses,
+    };
+  }
+
+  function getTotalStats(player) {
+    const ratings = Object.values(player?.sport_ratings || {});
+    return ratings.reduce((total, sport) => {
+      for (const type of ['singles', 'doubles']) {
+        const rating = sport[type] || {};
+        total.matches_played += rating.played || 0;
+        total.wins += rating.wins || 0;
+        total.losses += rating.losses || 0;
+      }
+      return total;
+    }, { matches_played: 0, wins: 0, losses: 0 });
+  }
+
+  const kFactor = (fmt, sportId = 'squash', settings = {}) => {
+    const profile = global.SquashSports.getProfile(settings, defaultSport(sportId));
+    const value = profile.kFactors?.[fmt];
+    return Number.isFinite(Number(value)) && Number(value) > 0
+      ? Number(value)
+      : fmt === 'bo5' ? 40 : fmt === 'bo3' ? 32 : 20;
+  };
   const expected = (a, b) => 1 / (1 + Math.pow(10, (b - a) / 400));
 
   function ptDiffBonus(wPts, lPts) {
@@ -13,17 +70,17 @@
     return Math.round(Math.max(0, (wPts / tot - 0.5) * 20));
   }
 
-  function isProvisional(player, type, threshold = 5) {
+  function isProvisional(player, type, threshold = 5, sportId = 'squash') {
     if (!player) return false;
-    const mp = type === 'doubles' ? (player.mp_d || 0) : (player.mp_s || 0);
-    return mp < threshold;
+    return getTypeStats(player, type, sportId).played < threshold;
   }
 
-  function calcStreakFromMatches(matches, pid, type = null) {
+  function calcStreakFromMatches(matches, pid, type = null, sportId = null) {
     const ms = matches
       .filter(
         (m) =>
           (m.status || 'confirmed') === 'confirmed' &&
+          (!sportId || defaultSport(m.sport_id) === sportId) &&
           (!type || m.type === type) &&
           [...m.team_a, ...m.team_b].includes(pid)
       )
@@ -49,18 +106,22 @@
   function processMatch(raw, players, confirmedMatches, settings = {}) {
     const getP = (id) => players.find((p) => p.id === id);
     const mtype = raw.type;
+    const sportId = defaultSport(raw.sport_id);
+    const sportProfile = global.SquashSports.getProfile(settings, sportId);
+    const sportBonuses = sportProfile.bonuses || {};
     const ek = typeKey(mtype);
     const provEnabled = settings.provisional_enabled !== false;
     const provThreshold = (global.SQUASH_CONFIG && global.SQUASH_CONFIG.PROVISIONAL_MATCHES) || 5;
 
     const m = {
       id: raw.id,
+      sport_id: sportId,
       date: raw.date,
       type: mtype,
       format: raw.format,
       team_a: [...raw.team_a],
       team_b: [...raw.team_b],
-      games: (raw.games || []).map((g) => ({ a: g.a, b: g.b })),
+      games: (raw.games || []).map((g) => ({ ...g })),
       score_a: raw.score_a,
       score_b: raw.score_b,
       winner: raw.score_a > raw.score_b ? 'a' : 'b',
@@ -86,8 +147,8 @@
     for (const g of m.games) {
       tA += g.a;
       tB += g.b;
-      if (g.a === 7 && g.b === 0) nilA++;
-      if (g.b === 7 && g.a === 0) nilB++;
+      if (sportBonuses.sevenNil && g.a === 7 && g.b === 0) nilA++;
+      if (sportBonuses.sevenNil && g.b === 7 && g.a === 0) nilB++;
     }
     m.total_pts = { a: tA, b: tB };
     m.seven_nil_a = nilA;
@@ -99,30 +160,30 @@
     m.seven_nil_count = winnerNils;
     const wPts = winA ? tA : tB;
     const lPts = winA ? tB : tA;
-    const pdb = ptDiffBonus(wPts, lPts);
+    const pdb = sportBonuses.pointDiff ? ptDiffBonus(wPts, lPts) : 0;
     m.point_diff_bonus = pdb;
 
     const avgA =
-      m.team_a.reduce((s, id) => s + getPElo(getP(id), mtype), 0) / m.team_a.length;
+      m.team_a.reduce((s, id) => s + getPElo(getP(id), mtype, sportId), 0) / m.team_a.length;
     const avgB =
-      m.team_b.reduce((s, id) => s + getPElo(getP(id), mtype), 0) / m.team_b.length;
+      m.team_b.reduce((s, id) => s + getPElo(getP(id), mtype, sportId), 0) / m.team_b.length;
     const wAvg = winA ? avgA : avgB;
     const lAvg = winA ? avgB : avgA;
     const underdogWon = wAvg < lAvg;
-    const kBase = kFactor(m.format);
+    const kBase = kFactor(m.format, sportId, settings);
 
-    const teamAHasProv = m.team_a.some((id) => isProvisional(getP(id), mtype, provThreshold));
-    const teamBHasProv = m.team_b.some((id) => isProvisional(getP(id), mtype, provThreshold));
+    const teamAHasProv = m.team_a.some((id) => isProvisional(getP(id), mtype, provThreshold, sportId));
+    const teamBHasProv = m.team_b.some((id) => isProvisional(getP(id), mtype, provThreshold, sportId));
 
     for (const pid of [...m.team_a, ...m.team_b]) {
       const p = getP(pid);
       if (!p) continue;
-      const pElo = p[ek] ?? 1000;
+      const pElo = getPElo(p, mtype, sportId);
       const onA = m.team_a.includes(pid);
       const onWin = winTeam.includes(pid);
       const oppAvg = onWin ? lAvg : wAvg;
       const oppHasProv = onA ? teamBHasProv : teamAHasProv;
-      const selfProv = isProvisional(p, mtype, provThreshold);
+      const selfProv = isProvisional(p, mtype, provThreshold, sportId);
 
       // Provisional K-factor adjustment:
       // Newcomer calibrates faster (1.5x); established player vs newcomer is protected (0.6x)
@@ -144,9 +205,9 @@
       const isUD = onWin && underdogWon;
       const udBonus = isUD ? Math.min(Math.round(((oppAvg - pElo) / 100) * 5), 25) : 0;
 
-      const streak = calcStreakFromMatches(confirmedMatches, pid, mtype);
+      const streak = calcStreakFromMatches(confirmedMatches, pid, mtype, sportId);
       const strBonus = onWin && streak >= 2 ? streak * 3 : 0;
-      const nilBonus = onWin ? winnerNils * 15 : 0;
+      const nilBonus = sportBonuses.sevenNil && onWin ? winnerNils * 15 : 0;
       const marginDelta = onWin ? pdb : -pdb;
 
       const total = Math.round(baseDelta + udBonus + strBonus + nilBonus + marginDelta);
@@ -183,24 +244,27 @@
 
   function applyMatchToPlayers(m, players) {
     if ((m.status || 'confirmed') !== 'confirmed') return;
-    const ek = m.elo_key || (m.type === 'doubles' ? 'elo_d' : 'elo_s');
-    const isS = m.type === 'singles';
+    const sportId = defaultSport(m.sport_id);
+    const ratingType = m.type === 'doubles' ? 'doubles' : 'singles';
     for (const [pid, ch] of Object.entries(m.elo_changes || {})) {
       const p = players.find((x) => x.id === pid);
       if (!p) continue;
-      p[ek] = (p[ek] ?? 1000) + ch;
-      p.matches_played = (p.matches_played || 0) + 1;
+      const rating = ensureSportRating(p, sportId, ratingType);
+      rating.elo += ch;
       const won = m.winner === 'a' ? m.team_a.includes(pid) : m.team_b.includes(pid);
-      if (won) p.wins = (p.wins || 0) + 1;
-      else p.losses = (p.losses || 0) + 1;
-      if (isS) {
-        p.mp_s = (p.mp_s || 0) + 1;
-        if (won) p.w_s = (p.w_s || 0) + 1;
-        else p.l_s = (p.l_s || 0) + 1;
-      } else {
-        p.mp_d = (p.mp_d || 0) + 1;
-        if (won) p.w_d = (p.w_d || 0) + 1;
-        else p.l_d = (p.l_d || 0) + 1;
+      rating.played += 1;
+      if (won) rating.wins += 1;
+      else rating.losses += 1;
+      const stats = getTotalStats(p);
+      p.matches_played = stats.matches_played;
+      p.wins = stats.wins;
+      p.losses = stats.losses;
+      if (sportId === 'squash') {
+        const suffix = ratingType === 'doubles' ? 'd' : 's';
+        p[typeKey(ratingType)] = rating.elo;
+        p[`mp_${suffix}`] = rating.played;
+        p[`w_${suffix}`] = rating.wins;
+        p[`l_${suffix}`] = rating.losses;
       }
     }
   }
@@ -210,7 +274,22 @@
    * Pending or void matches are preserved in the list without affecting ratings.
    */
   function recalcAllData(data) {
+    const sports = new Set([
+      ...(data.settings?.enabled_sports || []),
+      ...data.matches.map((m) => defaultSport(m.sport_id)),
+      'squash',
+    ]);
     for (const p of data.players) {
+      for (const id of Object.keys(p.sport_ratings || {})) sports.add(id);
+    }
+    for (const p of data.players) {
+      p.sport_ratings = {};
+      for (const id of sports) {
+        p.sport_ratings[id] = {
+          singles: { elo: 1000, played: 0, wins: 0, losses: 0 },
+          doubles: { elo: 1000, played: 0, wins: 0, losses: 0 },
+        };
+      }
       p.elo_s = 1000;
       p.elo_d = 1000;
       p.mp_s = 0;
@@ -245,13 +324,13 @@
    * Balanced Doubles Matchup Generator ("Who Plays Whom Next?")
    * Given 4+ selected players, finds the fairest 2v2 court pairings using Doubles ELO.
    */
-  function generateBalancedDoubles(players, selectedIds) {
+  function generateBalancedDoubles(players, selectedIds, sportId = 'squash') {
     const pool = selectedIds
       .map((id) => players.find((p) => p.id === id))
       .filter(Boolean);
     if (pool.length < 4) return [];
 
-    const elo = (p) => p.elo_d ?? 1000;
+    const elo = (p) => getPElo(p, 'doubles', sportId);
 
     // For exactly 4 players, return all 3 distinct 2v2 splits ranked by fairness
     if (pool.length === 4) {
@@ -311,7 +390,7 @@
           active[numCourts * 2 + c],
           active[numCourts * 4 - 1 - c],
         ];
-        const splits = generateBalancedDoubles(players, four.map((p) => p.id));
+        const splits = generateBalancedDoubles(players, four.map((p) => p.id), sportId);
         const best = splits[0].courts[0];
         best.court = c + 1;
         courts.push(best);
@@ -325,7 +404,10 @@
 
   global.SquashELO = {
     typeKey,
+    ensureSportRating,
     getPElo,
+    getTypeStats,
+    getStats,
     kFactor,
     expected,
     ptDiffBonus,

@@ -1,10 +1,11 @@
-const CACHE_NAME = 'squash-elo-v1';
+const CACHE_NAME = 'squash-elo-v2';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './config.js',
   './manifest.json',
+  './js/sports.js',
   './js/elo.js',
   './js/db.js',
   './js/whatsapp.js',

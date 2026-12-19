@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Squash ELO">
+<meta name="apple-mobile-web-app-title" content="Racket ELO">
 <meta name="theme-color" content="#0e3d2a">
-<title>Squash ELO</title>
+<title>Racket ELO</title>
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
@@ -17,7 +17,7 @@
 
 <!-- PWA Install Prompt Banner -->
 <div class="pwa-banner" id="pwaBanner" style="display:none">
-  <span>📲 <strong>Install Squash ELO</strong> on your home screen for instant court-side access.</span>
+  <span>📲 <strong>Install Racket ELO</strong> on your home screen for court-side access.</span>
   <button class="btn btn-p btn-xs" id="btnPwaInstall">Install App</button>
   <button class="btn btn-ghost btn-xs" id="btnPwaDismiss">Later</button>
 </div>
@@ -25,7 +25,7 @@
 <!-- Desktop Header -->
 <header class="hdr" id="appHdr" style="display:none">
   <div class="hdr-in">
-    <div class="logo"><span class="logo-ico">🏸</span>Squash ELO</div>
+    <div class="logo"><span class="logo-ico">🏸</span>Racket ELO</div>
     <span class="grp-pill" id="grpBadge">—</span>
     <span class="sync-pill local" id="syncBadge" title="Storage status">💾 Local</span>
     <nav><ul class="nav" id="navTabs">
@@ -50,22 +50,26 @@
 <div class="view-banner" id="viewBanner" style="display:none">👁️ <strong>View-Only</strong> — Changes are not saved.</div>
 
 <main class="main" id="mainWrap">
+<div class="sport-switcher" id="sportSwitcher" style="display:none">
+  <label for="activeSportSelect">Sport</label>
+  <select id="activeSportSelect"></select>
+</div>
 
 <!-- WELCOME -->
 <section id="welcomeScr" class="wlc-wrap">
   <div class="wlc-card">
     <div class="wlc-badge">🏸</div>
-    <h1>Squash ELO</h1>
+    <h1>Racket ELO</h1>
     <p class="sub">Track ratings, record matches, crown the champion.</p>
     <div class="col" style="gap:10px;margin-bottom:14px;">
-      <div class="fg"><label for="newName">Group Name</label><input type="text" id="newName" placeholder="e.g. Friday Squash Club" maxlength="50"/></div>
-      <div class="fg"><label for="newSlug">Group Code</label><input type="text" id="newSlug" placeholder="friday-squash-club" maxlength="40"/></div>
+      <div class="fg"><label for="newName">Group Name</label><input type="text" id="newName" placeholder="e.g. Friday Racket Club" maxlength="50"/></div>
+      <div class="fg"><label for="newSlug">Group Code (generated)</label><input type="text" id="newSlug" placeholder="friday-club-k7m4x8p2qz" maxlength="40" readonly/></div>
       <div class="fg"><label for="newAdminPin">Admin PIN (Optional — protects edits &amp; resets)</label><input type="password" id="newAdminPin" placeholder="e.g. 1234" maxlength="12" inputmode="numeric"/></div>
     </div>
     <button class="btn btn-p" id="btnCreate" style="width:100%">Create Group →</button>
     <div style="margin-top:12px;border-top:1px solid var(--bdr-dim);padding-top:12px;">
       <div class="row ae">
-        <div class="fg" style="flex:1"><label for="joinSlug">Or Open Existing Group Code</label><input type="text" id="joinSlug" placeholder="enter-group-code" maxlength="40"/></div>
+        <div class="fg" style="flex:1"><label for="joinSlug">Or Open Existing Group Code</label><input type="text" id="joinSlug" placeholder="friday-club-k7m4x8p2qz" maxlength="40"/></div>
         <button class="btn btn-o" id="btnJoinSlug">Open</button>
       </div>
     </div>
@@ -208,8 +212,8 @@
       <div style="margin-top:14px;"><button class="btn btn-p" id="btnRecord" style="min-width:200px;">Record &amp; Update ELO</button></div>
       <div id="recordResult"></div>
     </div>
-    <div class="info">
-      <strong>Singles &amp; Doubles ELO tracked separately.</strong> &nbsp;·&nbsp; <strong>⚡ Quick Score:</strong> Log in under 15s, or switch to Point-by-Point for <strong>💀 7-Nil (+15)</strong> &amp; <strong>📊 Point Diff</strong>. &nbsp;·&nbsp; <strong>🔥 Streak (+3×N)</strong> &nbsp;·&nbsp; <strong>🐶 Underdog</strong> &nbsp;·&nbsp; <strong>🛡️ Provisional K</strong> protects veterans vs newcomers (&lt;5 matches).
+    <div class="info" id="sportScoringInfo">
+      <strong>Singles &amp; Doubles ELO tracked separately for each sport.</strong> Choose a sport to see its ratings and record matches with its scoring rules.
     </div>
   </div>
 
@@ -353,6 +357,7 @@
 <!-- Supabase JS v2 (loads when online; offline PWA falls back cleanly) -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="./config.js"></script>
+<script src="./js/sports.js"></script>
 <script src="./js/elo.js"></script>
 <script src="./js/db.js"></script>
 <script src="./js/whatsapp.js"></script>

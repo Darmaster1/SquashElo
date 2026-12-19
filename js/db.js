@@ -1,8 +1,9 @@
-// Squash ELO — Persistent Cloud Database (Supabase) + Local Offline Fallback
+// Racket ELO — Persistent Cloud Database (Supabase) + Local Offline Fallback
 (function (global) {
   'use strict';
 
   const DEFAULT_SETTINGS = {
+    ...global.SquashSports.defaultSettings(),
     require_confirmation: false,
     provisional_enabled: true,
     fee_enabled: false,
@@ -10,6 +11,14 @@
     fee_amount_inr: 200,
     pro_unlocked: false,
   };
+
+  function normalizeSettings(settings) {
+    return global.SquashSports.mergeSettings({ ...DEFAULT_SETTINGS, ...(settings || {}) });
+  }
+
+  function defaultSettings() {
+    return normalizeSettings();
+  }
 
   let _client = null;
   let _realtimeChannel = null;
@@ -35,6 +44,16 @@
       _client = global.supabase.createClient(cfg().SUPABASE_URL, cfg().SUPABASE_ANON_KEY);
     }
     return _client;
+  }
+
+  async function ensureAuthenticated(sb) {
+    const { data, error } = await sb.auth.getSession();
+    if (error) throw new Error(`Could not check Supabase session: ${error.message}`);
+    if (data.session) return;
+
+    const { data: authData, error: authError } = await sb.auth.signInAnonymously();
+    if (authError) throw new Error(`Could not sign in to Supabase: ${authError.message}`);
+    if (!authData.session) throw new Error('Supabase did not create an authenticated session.');
   }
 
   async function sha256Hex(str) {
@@ -74,7 +93,7 @@
         return {
           name: parsed.name || getLocalGroups()[slug]?.name || slug,
           admin_pin_hash: parsed.admin_pin_hash || null,
-          settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+          settings: normalizeSettings(parsed.settings),
           players: parsed.players || [],
           matches: parsed.matches || [],
           tournaments: parsed.tournaments || [],
@@ -85,7 +104,7 @@
     return {
       name: slug,
       admin_pin_hash: null,
-      settings: { ...DEFAULT_SETTINGS },
+      settings: defaultSettings(),
       players: [],
       matches: [],
       tournaments: [],
@@ -98,6 +117,18 @@
     const sb = getClient();
     if (!sb) {
       return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug) };
+    }
+
+    try {
+      await ensureAuthenticated(sb);
+      const { data: joined, error: joinError } = await sb.rpc('join_group', { p_slug: slug });
+      if (joinError) throw new Error(joinError.message);
+      if (!joined) {
+        return { source: 'cloud', exists: false, data: loadLocalSnapshot(slug) };
+      }
+    } catch (error) {
+      console.warn('Supabase group membership failed, using offline cache:', error.message);
+      return { source: 'local', exists: true, data: loadLocalSnapshot(slug), offlineFallback: true };
     }
 
     const { data: grp, error: gErr } = await sb
@@ -123,10 +154,13 @@
       sb.from('tournaments').select('*').eq('group_slug', slug).order('created_at', { ascending: false }),
       sb.from('payments').select('*').eq('group_slug', slug).order('created_at', { ascending: false }),
     ]);
+    const queryError = [pRes.error, mRes.error, tRes.error, payRes.error].find(Boolean);
+    if (queryError) throw new Error(`Could not load group data: ${queryError.message}`);
 
     const tournaments = (tRes.data || []).map((t) => ({
       id: t.id,
       name: t.name,
+      sport_id: t.sport_id || 'squash',
       type: t.type,
       format: t.format,
       date_created: t.date_created,
@@ -141,15 +175,13 @@
     const data = {
       name: grp.name,
       admin_pin_hash: grp.admin_pin_hash || null,
-      settings: { ...DEFAULT_SETTINGS, ...(grp.settings || {}) },
+      settings: normalizeSettings(grp.settings),
       players: pRes.data || [],
       matches: mRes.data || [],
       tournaments,
       payments: payRes.data || [],
     };
 
-    // Touch last_accessed silently
-    sb.from('groups').update({ last_accessed: new Date().toISOString() }).eq('slug', slug).then(() => {});
     saveLocalSnapshot(slug, grp.name, data);
 
     return { source: 'cloud', exists: true, data };
@@ -160,7 +192,7 @@
     const initial = {
       name,
       admin_pin_hash,
-      settings: { ...DEFAULT_SETTINGS },
+      settings: defaultSettings(),
       players: [],
       matches: [],
       tournaments: [],
@@ -169,13 +201,18 @@
 
     const sb = getClient();
     if (sb) {
-      const { error } = await sb.from('groups').upsert({
-        slug,
-        name,
-        admin_pin_hash,
-        settings: initial.settings,
+      await ensureAuthenticated(sb);
+      const { error } = await sb.rpc('create_group', {
+        p_slug: slug,
+        p_name: name,
+        p_admin_pin_hash: admin_pin_hash,
+        p_settings: initial.settings,
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        const failure = new Error(error.message);
+        failure.code = error.code;
+        throw failure;
+      }
     }
 
     saveLocalSnapshot(slug, name, initial);
@@ -187,8 +224,9 @@
     if (sb) {
       const patch = { settings };
       if (adminPinHash !== undefined) patch.admin_pin_hash = adminPinHash;
-      const { error } = await sb.from('groups').update(patch).eq('slug', slug);
+      const { data, error } = await sb.from('groups').update(patch).eq('slug', slug).select('slug').maybeSingle();
       if (error) throw new Error(error.message);
+      if (!data) throw new Error('Only the group owner can update group settings.');
     }
     const cur = loadLocalSnapshot(slug);
     cur.settings = settings;
@@ -199,7 +237,9 @@
   async function deleteGroup(slug) {
     const sb = getClient();
     if (sb) {
-      await sb.from('groups').delete().eq('slug', slug);
+      const { data, error } = await sb.from('groups').delete().eq('slug', slug).select('slug').maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) throw new Error('Only the group owner can delete this group.');
     }
     localStorage.removeItem(storeKey(slug));
     const meta = getLocalGroups();
@@ -225,6 +265,7 @@
         matches_played: player.matches_played ?? 0,
         wins: player.wins ?? 0,
         losses: player.losses ?? 0,
+        sport_ratings: player.sport_ratings || {},
         tournament_wins: player.tournament_wins ?? 0,
       };
       const { error } = await sb.from('players').insert(row);
@@ -235,15 +276,18 @@
   async function deletePlayerAndMatches(slug, pid) {
     const sb = getClient();
     if (sb) {
-      await sb.from('players').delete().eq('id', pid).eq('group_slug', slug);
       // Matches referencing this player are filtered client-side and removed
-      const { data: ms } = await sb.from('matches').select('id,team_a,team_b').eq('group_slug', slug);
+      const { data: ms, error: matchQueryError } = await sb.from('matches').select('id,team_a,team_b').eq('group_slug', slug);
+      if (matchQueryError) throw new Error(matchQueryError.message);
       const toDel = (ms || [])
         .filter((m) => [...(m.team_a || []), ...(m.team_b || [])].includes(pid))
         .map((m) => m.id);
       if (toDel.length) {
-        await sb.from('matches').delete().in('id', toDel);
+        const { error } = await sb.from('matches').delete().in('id', toDel);
+        if (error) throw new Error(error.message);
       }
+      const { error: playerError } = await sb.from('players').delete().eq('id', pid).eq('group_slug', slug);
+      if (playerError) throw new Error(playerError.message);
     }
   }
 
@@ -268,15 +312,18 @@
         matches_played: p.matches_played ?? 0,
         wins: p.wins ?? 0,
         losses: p.losses ?? 0,
+        sport_ratings: p.sport_ratings || {},
         tournament_wins: p.tournament_wins ?? 0,
       }));
-      await sb.from('players').upsert(playerRows, { onConflict: 'id' });
+      const { error } = await sb.from('players').upsert(playerRows, { onConflict: 'id' });
+      if (error) throw new Error(error.message);
     }
 
     if (data.matches.length) {
       const matchRows = data.matches.map((m) => ({
         id: m.id,
         group_slug: slug,
+        sport_id: m.sport_id || 'squash',
         date: m.date,
         type: m.type,
         format: m.format,
@@ -300,7 +347,8 @@
         tournament_id: m.tournament_id || null,
         tournament_round: m.tournament_round || null,
       }));
-      await sb.from('matches').upsert(matchRows, { onConflict: 'id' });
+      const { error } = await sb.from('matches').upsert(matchRows, { onConflict: 'id' });
+      if (error) throw new Error(error.message);
     }
   }
 
@@ -311,6 +359,7 @@
     const { error } = await sb.from('matches').upsert({
       id: match.id,
       group_slug: slug,
+      sport_id: match.sport_id || 'squash',
       date: match.date,
       type: match.type,
       format: match.format,
@@ -342,7 +391,8 @@
     saveLocalSnapshot(slug, name, data);
     const sb = getClient();
     if (!sb) return;
-    await sb.from('matches').delete().eq('id', mid).eq('group_slug', slug);
+    const { error } = await sb.from('matches').delete().eq('id', mid).eq('group_slug', slug);
+    if (error) throw new Error(error.message);
     await syncRecalculatedState(slug, name, data);
   }
 
@@ -354,6 +404,7 @@
       id: t.id,
       group_slug: slug,
       name: t.name,
+      sport_id: t.sport_id || 'squash',
       type: t.type,
       format: t.format,
       date_created: t.date_created,
@@ -371,42 +422,47 @@
     saveLocalSnapshot(slug, name, data);
     const sb = getClient();
     if (!sb) return;
-    await sb.from('matches').delete().eq('tournament_id', tid).eq('group_slug', slug);
-    await sb.from('tournaments').delete().eq('id', tid).eq('group_slug', slug);
+    const { error: matchError } = await sb.from('matches').delete().eq('tournament_id', tid).eq('group_slug', slug);
+    if (matchError) throw new Error(matchError.message);
+    const { error: tournamentError } = await sb.from('tournaments').delete().eq('id', tid).eq('group_slug', slug);
+    if (tournamentError) throw new Error(tournamentError.message);
     await syncRecalculatedState(slug, name, data);
   }
 
   async function resetGroupCloud(slug, name) {
     const empty = {
       name,
-      settings: { ...DEFAULT_SETTINGS },
+      settings: defaultSettings(),
       players: [],
       matches: [],
       tournaments: [],
       payments: [],
     };
-    saveLocalSnapshot(slug, name, empty);
     const sb = getClient();
-    if (!sb) return;
-    await sb.from('matches').delete().eq('group_slug', slug);
-    await sb.from('tournaments').delete().eq('group_slug', slug);
-    await sb.from('players').delete().eq('group_slug', slug);
+    if (sb) {
+      const { error } = await sb.rpc('reset_group', { p_slug: slug, p_settings: empty.settings });
+      if (error) throw new Error(error.message);
+    }
+    saveLocalSnapshot(slug, name, empty);
   }
 
   async function replaceAllGroupData(slug, name, data) {
     saveLocalSnapshot(slug, name, data);
     const sb = getClient();
     if (!sb) return;
-    // Ensure group row exists
-    await sb.from('groups').upsert({
-      slug,
+    const { data: group, error: groupError } = await sb.from('groups').update({
       name: name || slug,
       admin_pin_hash: data.admin_pin_hash || null,
-      settings: data.settings || DEFAULT_SETTINGS,
-    });
-    await sb.from('matches').delete().eq('group_slug', slug);
-    await sb.from('tournaments').delete().eq('group_slug', slug);
-    await sb.from('players').delete().eq('group_slug', slug);
+      settings: normalizeSettings(data.settings),
+    }).eq('slug', slug).select('slug').maybeSingle();
+    if (groupError) throw new Error(groupError.message);
+    if (!group) throw new Error('Only the group owner can replace group data.');
+    const { error: matchError } = await sb.from('matches').delete().eq('group_slug', slug);
+    if (matchError) throw new Error(matchError.message);
+    const { error: tournamentError } = await sb.from('tournaments').delete().eq('group_slug', slug);
+    if (tournamentError) throw new Error(tournamentError.message);
+    const { error: playerError } = await sb.from('players').delete().eq('group_slug', slug);
+    if (playerError) throw new Error(playerError.message);
     await syncRecalculatedState(slug, name, data);
     for (const t of data.tournaments || []) {
       await saveTournament(slug, name, t, data);
@@ -445,6 +501,8 @@
 
   global.SquashDB = {
     DEFAULT_SETTINGS,
+    defaultSettings,
+    normalizeSettings,
     isCloudEnabled,
     getClient,
     sha256Hex,

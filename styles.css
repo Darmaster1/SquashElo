@@ -47,6 +47,8 @@ body{font-family:var(--sans);background:var(--bg);color:var(--txt);line-height:1
 
 /* ── MAIN ── */
 .main{max-width:1100px;margin:0 auto;padding:18px 14px 18px;}
+.sport-switcher{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-bottom:12px;color:var(--txt2);font-size:.76rem;font-weight:700;}
+.sport-switcher select{min-width:150px;padding:7px 10px;border:1px solid var(--bdr);border-radius:var(--r-sm);background:var(--sur);color:var(--txt);font:inherit;}
 .pg{display:none;}.pg.on{display:block;}
 
 /* ── WELCOME ── */
@@ -230,6 +232,15 @@ tbody tr:hover td{background:#fafffe;}
 /* ── SHARE / DATA ── */
 .share-bar{display:flex;gap:7px;flex-wrap:wrap;align-items:center;padding:10px 13px;background:var(--sur);border:1px solid var(--bdr);border-radius:var(--r);margin-bottom:12px;}
 .share-lbl{font-weight:700;font-size:.74rem;color:var(--txt2);}
+.grp-code-copy{font-size:.73rem;color:var(--txt2);font-family:var(--mono);}
+.sport-config-card{border:1px solid var(--bdr);border-radius:var(--r-sm);padding:9px 10px;background:var(--bg);}
+.sport-enable{display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer;}
+.sport-enable input{width:auto;}
+.sport-config-card details{margin:7px 0 0 22px;}
+.sport-config-card summary{font-size:.73rem;color:var(--court-mid);font-weight:700;cursor:pointer;}
+.sport-rule-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:8px;}
+.sport-rule-grid label{font-size:.68rem;color:var(--txt2);}
+.sport-rule-grid input,.sport-rule-grid select{width:100%;margin-top:3px;padding:6px;border:1px solid var(--bdr);border-radius:var(--r-sm);font:inherit;background:var(--sur);}
 .data-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center;}
 .spacer{flex:1;}
 

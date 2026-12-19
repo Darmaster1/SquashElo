@@ -120,6 +120,57 @@
     return { v: 2, players, matches, tournaments };
   }
 
+  function compactV3(data) {
+    const pi = {}; data.players.forEach((p, i) => { pi[p.id] = i; });
+    const confirmed = data.matches.filter((m) => (m.status || 'confirmed') === 'confirmed');
+    const mi = {}; confirmed.forEach((m, i) => { mi[m.id] = i; });
+    const players = data.players.map((p) => p.name);
+    const matches = confirmed.map((m) => [
+      m.sport_id || 'squash',
+      v2d2o(m.date),
+      m.type === 'doubles' ? 1 : 0,
+      V2F.indexOf(m.format),
+      m.team_a.map((id) => pi[id]),
+      m.team_b.map((id) => pi[id]),
+      m.score_a,
+      m.score_b,
+      (m.games || []).map((g) => [g.a, g.b, g.tiebreak_a ?? null, g.tiebreak_b ?? null]),
+    ]);
+    const tournaments = (data.tournaments || []).map((t) => {
+      const tp = {}; t.participants.forEach((pt, i) => { tp[pt.id] = i; });
+      return {
+        n: t.name, sp: t.sport_id || 'squash', ty: t.type === 'doubles' ? 1 : 0,
+        f: V2F.indexOf(t.format), d: v2d2o(t.date_created), st: t.status === 'completed' ? 1 : 0,
+        pa: t.participants.map((pt) => pt.players.map((id) => pi[id] ?? 0)),
+        lo: t.participants.map((pt) => t.losses[pt.id] || 0),
+        ch: t.champion != null ? tp[t.champion] ?? null : null,
+        ru: t.runnerUp != null ? tp[t.runnerUp] ?? null : null,
+        r: (t.rounds || []).map((rnd) => rnd.matches.map((m) => [
+          m.p1 != null ? tp[m.p1] ?? null : null,
+          m.p2 != null ? tp[m.p2] ?? null : null,
+          m.winner != null ? tp[m.winner] ?? null : null,
+          m.loser != null ? tp[m.loser] ?? null : null,
+          m.bye ? 1 : 0,
+          m.matchRef != null ? (mi[m.matchRef] ?? null) : null,
+          m.group === 'L' ? 1 : 0,
+          m.isGrandFinal ? 1 : 0,
+          m.gfGame || 0,
+        ])),
+      };
+    });
+    return {
+      v: 3,
+      players,
+      matches,
+      tournaments,
+      settings: {
+        enabled_sports: data.settings?.enabled_sports,
+        active_sport: data.settings?.active_sport,
+        sport_profiles: data.settings?.sport_profiles,
+      },
+    };
+  }
+
   function expandV2(c) {
     const players = c.players.map((name, i) => ({
       id: String(i), name, elo_s: 1000, elo_d: 1000, matches_played: 0, wins: 0, losses: 0,
@@ -158,8 +209,75 @@
     return { players, matches, tournaments, settings: { ...DB.DEFAULT_SETTINGS }, payments: [] };
   }
 
+  function expandV3(c) {
+    const players = c.players.map((name, i) => ({
+      id: String(i), name, elo_s: 1000, elo_d: 1000, matches_played: 0, wins: 0, losses: 0,
+      mp_s: 0, w_s: 0, l_s: 0, mp_d: 0, w_d: 0, l_d: 0, sport_ratings: {}, tournament_wins: 0,
+    }));
+    const matches = c.matches.map((arr, i) => {
+      const [sport_id, dateOffset, type, format, teamA, teamB, scoreA, scoreB, games] = arr;
+      return {
+        id: 'm' + i,
+        sport_id: sport_id || 'squash',
+        date: v2o2d(dateOffset),
+        type: V2T[type] || 'singles',
+        format: V2F[format] || 'bo3',
+        team_a: teamA.map(String),
+        team_b: teamB.map(String),
+        games: (games || []).map((g) => ({
+          a: g[0], b: g[1],
+          ...(g[2] == null ? {} : { tiebreak_a: g[2], tiebreak_b: g[3] }),
+        })),
+        score_a: scoreA,
+        score_b: scoreB,
+        status: 'confirmed',
+      };
+    });
+    const tid = () => 't_' + Math.random().toString(36).slice(2, 9);
+    const tournaments = (c.tournaments || []).map((t) => {
+      const participants = t.pa.map((indexes, index) => ({ id: String(index), players: indexes.map(String) }));
+      const losses = {}; participants.forEach((participant, index) => { losses[participant.id] = t.lo[index] || 0; });
+      const id = tid();
+      const rounds = (t.r || []).map((matchesInRound, roundIndex) => ({
+        roundNum: roundIndex + 1,
+        matches: matchesInRound.map((match, matchIndex) => {
+          const [p1, p2, winner, loser, bye, matchRef, group, grandFinal, finalGame] = match;
+          const result = {
+            id: 'tm_' + roundIndex + '_' + matchIndex,
+            p1: p1 == null ? null : String(p1),
+            p2: p2 == null ? null : String(p2),
+            winner: winner == null ? null : String(winner),
+            loser: loser == null ? null : String(loser),
+            bye: !!bye,
+            matchRef: matchRef == null ? null : 'm' + matchRef,
+          };
+          if (grandFinal) {
+            result.isGrandFinal = true;
+            result.gfGame = finalGame || 1;
+          } else result.group = group ? 'L' : 'W';
+          if (matchRef != null && matches[matchRef]) matches[matchRef].tournament_id = id;
+          return result;
+        }),
+      }));
+      if (t.st === 1 && t.ch != null && players[Number(t.ch)]) {
+        players[Number(t.ch)].tournament_wins++;
+      }
+      return {
+        id, name: t.n, sport_id: t.sp || 'squash', type: V2T[t.ty] || 'singles',
+        format: V2F[t.f] || 'bo3', date_created: v2o2d(t.d),
+        status: t.st === 1 ? 'completed' : 'active', participants, losses, rounds,
+        champion: t.ch == null ? null : String(t.ch), runnerUp: t.ru == null ? null : String(t.ru),
+      };
+    });
+    return {
+      players, matches, tournaments,
+      settings: DB.normalizeSettings(c.settings),
+      payments: [],
+    };
+  }
+
   async function compressData(obj) {
-    const json = JSON.stringify(compactV2(obj));
+    const json = JSON.stringify(compactV3(obj));
     if (typeof CompressionStream !== 'undefined') {
       try {
         const cs = new CompressionStream('deflate-raw');
@@ -184,6 +302,9 @@
       json = new TextDecoder().decode(bin2bytes(b64d(encoded.slice(2))));
     } else throw new Error('Unknown encoding');
     const parsed = JSON.parse(json);
+    if (parsed.v === 3) {
+      return ELO.recalcAllData(expandV3(parsed));
+    }
     if (parsed.v === 2) {
       const expanded = expandV2(parsed);
       return ELO.recalcAllData(expanded);
@@ -197,12 +318,13 @@
   const S = {
     slug: null,
     name: null,
+    activeSport: 'squash',
     viewMode: false,
     urlData: null,
     confirmTarget: null,
     storageSource: 'local',
     adminUnlocked: false,
-    data: { players: [], matches: [], tournaments: [], payments: [], settings: { ...DB.DEFAULT_SETTINGS }, admin_pin_hash: null },
+    data: { players: [], matches: [], tournaments: [], payments: [], settings: DB.defaultSettings(), admin_pin_hash: null },
   };
 
   function urlParams() {
@@ -234,10 +356,45 @@
   const getPByName = (n) => S.data.players.find((p) => p.name.toLowerCase() === n.toLowerCase());
   const genId = () => 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
   const genMId = () => 'm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
-  const getPElo = (p, type) => ELO.getPElo(p, type);
-  const calcStreak = (pid, type = null) => ELO.calcStreakFromMatches(S.data.matches, pid, type);
-  const confirmedMatches = () => S.data.matches.filter((m) => (m.status || 'confirmed') === 'confirmed');
-  const pendingMatches = () => S.data.matches.filter((m) => m.status === 'pending');
+  const getPElo = (p, type) => ELO.getPElo(p, type, S.activeSport);
+  const getPlayerStats = (p) => ELO.getStats(p, S.activeSport);
+  const calcStreak = (pid, type = null) => ELO.calcStreakFromMatches(S.data.matches, pid, type, S.activeSport);
+  const activeMatches = () => S.data.matches.filter((m) => (m.sport_id || 'squash') === S.activeSport);
+  const confirmedMatches = () => activeMatches().filter((m) => (m.status || 'confirmed') === 'confirmed');
+  const pendingMatches = () => activeMatches().filter((m) => m.status === 'pending');
+  const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const slugify = (value) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 29).replace(/-$/g, '');
+  function randomCodeSuffix() {
+    const bytes = new Uint8Array(10);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (byte) => CODE_CHARS[byte % CODE_CHARS.length]).join('');
+  }
+  function generatedGroupCode(name, suffix) {
+    return `${slugify(name) || 'group'}-${suffix}`.slice(0, 40);
+  }
+
+  function renderSportSwitcher() {
+    const settings = DB.normalizeSettings(S.data.settings);
+    S.data.settings = settings;
+    const enabled = SquashSports.listEnabled(settings);
+    if (!enabled.some((sport) => sport.id === S.activeSport)) {
+      S.activeSport = enabled[0].id;
+    }
+    const select = document.getElementById('activeSportSelect');
+    if (select) {
+      select.innerHTML = enabled.map((sport) => `<option value="${esc(sport.id)}">${esc(sport.name)}</option>`).join('');
+      select.value = S.activeSport;
+    }
+    const switcher = document.getElementById('sportSwitcher');
+    if (switcher) switcher.style.display = enabled.length > 1 ? 'flex' : 'none';
+    const profile = SquashSports.getProfile(settings, S.activeSport);
+    const note = document.getElementById('sportScoringInfo');
+    if (note) {
+      note.innerHTML = `<strong>${esc(profile.name)}:</strong> ${profile.scoring.kind === 'sets'
+        ? `sets to ${profile.scoring.gamesToWin} games (win by ${profile.scoring.setWinBy}; tie-break at ${profile.scoring.tiebreakAt}–${profile.scoring.tiebreakAt}; ${profile.scoring.deuceRule} games)`
+        : `${profile.scoring.pointsToWin} points per game, win by ${profile.scoring.winBy}${profile.scoring.cap ? ` (cap ${profile.scoring.cap})` : ''}`}. Singles and doubles ratings are separate for each sport.`;
+    }
+  }
 
   async function requireAdminPin(actionLabel = 'perform this admin action') {
     if (!S.data.admin_pin_hash || S.adminUnlocked) return true;
@@ -268,7 +425,7 @@
     const status = raw.status || (requireConf ? 'pending' : 'confirmed');
     const id = raw.id || genMId();
     const confHistory = confirmedMatches();
-    const m = ELO.processMatch({ ...raw, id, status }, S.data.players, confHistory, S.data.settings);
+    const m = ELO.processMatch({ ...raw, id, status, sport_id: raw.sport_id || S.activeSport }, S.data.players, confHistory, S.data.settings);
     if (status === 'confirmed') {
       ELO.applyMatchToPlayers(m, S.data.players);
     }
@@ -480,7 +637,9 @@
               const tA = m.team_a.map((id) => getP(id)?.name || '?').join(' & ');
               const tB = m.team_b.map((id) => getP(id)?.name || '?').join(' & ');
               const w = m.winner === 'a' ? tA : tB;
-              const sc = (m.games || []).length ? m.games.map((g) => `${g.a}-${g.b}`).join(', ') : `${m.score_a}-${m.score_b} sets`;
+              const sc = (m.games || []).length
+                ? m.games.map((g) => `${g.a}-${g.b}${Number.isInteger(g.tiebreak_a) ? ` (${g.tiebreak_a}-${g.tiebreak_b})` : ''}`).join(', ')
+                : `${m.score_a}-${m.score_b} sets`;
               const acts = S.viewMode
                 ? '<span class="badge b-pend">Awaiting confirmation</span>'
                 : `<div class="row" style="gap:6px">
@@ -594,34 +753,71 @@
       return;
     }
 
-    if (lbl) lbl.textContent = 'Point-by-Point Scores';
+    const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
     qWrap.style.display = 'none';
     gWrap.style.display = '';
 
     const fmt = document.querySelector('#fmtToggle .tgl-btn.on').dataset.f;
     const max = fmt === 'bo5' ? 5 : fmt === 'bo3' ? 3 : 1;
     let html = '';
-    for (let i = 1; i <= max; i++) {
-      html += `<div class="gbox" id="gbox_${pfx}_${i}">
-        <div class="gbox-lbl">Game ${i}</div>
-        <div class="gscore">
-          <input type="number" id="${pfx}_g${i}_a" min="0" placeholder="A" oninput="window._sc('${pfx}',${i})"/>
-          <span class="gsep">–</span>
-          <input type="number" id="${pfx}_g${i}_b" min="0" placeholder="B" oninput="window._sc('${pfx}',${i})"/>
-        </div>
-        <div class="nil-hint">💀 7-Nil!</div>
-      </div>`;
+    if (profile.scoring.kind === 'sets') {
+      if (lbl) lbl.textContent = `${profile.name} set scores (enter tiebreak points for ${profile.scoring.tiebreakAt + 1}–${profile.scoring.tiebreakAt} sets)`;
+      for (let i = 1; i <= max; i++) {
+        html += `<div class="gbox set-box" id="gbox_${pfx}_${i}">
+          <div class="gbox-lbl">Set ${i} — games</div>
+          <div class="gscore">
+            <input type="number" id="${pfx}_g${i}_a" min="0" placeholder="A" oninput="window._setScore('${pfx}',${i})"/>
+            <span class="gsep">–</span>
+            <input type="number" id="${pfx}_g${i}_b" min="0" placeholder="B" oninput="window._setScore('${pfx}',${i})"/>
+          </div>
+          <div id="${pfx}_tbWrap${i}" class="tiebreak-fields" style="display:none">
+            <span>Tiebreak points</span>
+            <input type="number" id="${pfx}_tb${i}_a" min="0" placeholder="A"/>
+            <span>–</span>
+            <input type="number" id="${pfx}_tb${i}_b" min="0" placeholder="B"/>
+          </div>
+          <div class="nil-hint">Enter set score${i === max ? '' : ' if played'}</div>
+        </div>`;
+      }
+    } else {
+      if (lbl) lbl.textContent = `Point-by-point scores (${profile.scoring.pointsToWin} to win; win by ${profile.scoring.winBy}${profile.scoring.cap ? `, cap ${profile.scoring.cap}` : ''})`;
+      for (let i = 1; i <= max; i++) {
+        html += `<div class="gbox" id="gbox_${pfx}_${i}">
+          <div class="gbox-lbl">Game ${i}</div>
+          <div class="gscore">
+            <input type="number" id="${pfx}_g${i}_a" min="0" ${profile.scoring.cap ? `max="${profile.scoring.cap}"` : ''} placeholder="A" oninput="window._sc('${pfx}',${i})"/>
+            <span class="gsep">–</span>
+            <input type="number" id="${pfx}_g${i}_b" min="0" ${profile.scoring.cap ? `max="${profile.scoring.cap}"` : ''} placeholder="B" oninput="window._sc('${pfx}',${i})"/>
+          </div>
+          ${profile.bonuses.sevenNil ? '<div class="nil-hint">💀 7-Nil!</div>' : ''}
+        </div>`;
+      }
     }
     gWrap.innerHTML = html;
   }
+
+  window._setScore = function (pfx, i) {
+    const a = parseInt(document.getElementById(`${pfx}_g${i}_a`)?.value, 10);
+    const b = parseInt(document.getElementById(`${pfx}_g${i}_b`)?.value, 10);
+    const wrap = document.getElementById(`${pfx}_tbWrap${i}`);
+    if (!wrap) return;
+    const scoring = SquashSports.getProfile(S.data.settings, S.activeSport).scoring;
+    const show = Math.max(a, b) === scoring.tiebreakAt + 1 && Math.min(a, b) === scoring.tiebreakAt;
+    wrap.style.display = show ? 'flex' : 'none';
+    if (!show) {
+      document.getElementById(`${pfx}_tb${i}_a`).value = '';
+      document.getElementById(`${pfx}_tb${i}_b`).value = '';
+    }
+  };
 
   window._sc = function (pfx, i) {
     const a = parseInt(document.getElementById(`${pfx}_g${i}_a`)?.value);
     const b = parseInt(document.getElementById(`${pfx}_g${i}_b`)?.value);
     const box = document.getElementById(`gbox_${pfx}_${i}`); if (!box) return;
     box.classList.remove('valid', 'nil-win');
-    if (!isNaN(a) && !isNaN(b) && a >= 0 && b >= 0 && a !== b && Math.max(a, b) >= 7) {
-      if ((a === 7 && b === 0) || (b === 7 && a === 0)) box.classList.add('nil-win');
+    const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
+    if (SquashSports.isWinningRallyGame(a, b, profile.scoring)) {
+      if (profile.bonuses.sevenNil && ((a === 7 && b === 0) || (b === 7 && a === 0))) box.classList.add('nil-win');
       else box.classList.add('valid');
     }
   };
@@ -636,7 +832,8 @@
 
     grid.innerHTML = S.data.players
       .map((p) => {
-        const wr = p.matches_played > 0 ? Math.round((p.wins / p.matches_played) * 100) : 0;
+        const stats = getPlayerStats(p);
+        const wr = stats.matches_played > 0 ? Math.round((stats.wins / stats.matches_played) * 100) : 0;
         const wrC = wr >= 60 ? 'wr-hi' : wr >= 40 ? 'wr-md' : 'wr-lo';
         const strS = calcStreak(p.id, 'singles'), strD = calcStreak(p.id, 'doubles');
         const mkStr = (n, lbl) => (n >= 2 ? `<span class="streak-hot">🔥 ${lbl}: ${n}</span>` : n === 1 ? `<span style="color:var(--text-3)">${lbl}: 1 win</span>` : '');
@@ -645,9 +842,9 @@
         const form = getRecentForm(p.id, 5);
         const formHtml = form.length ? `<div class="form-row"><span style="font-size:.62rem;color:var(--text-3);margin-right:2px">Form:</span>${form.map((r) => `<span class="fpip f${r}">${r}</span>`).join('')}</div>` : '';
         const delBtn = S.viewMode ? '' : `<button class="pc-del" onclick="event.stopPropagation();window._delPlayer('${p.id}')" title="Remove">×</button>`;
-        const eloS = p.elo_s ?? 1000, eloD = p.elo_d ?? 1000;
+        const eloS = getPElo(p, 'singles'), eloD = getPElo(p, 'doubles');
         const sChange = eloS >= 1000 ? '+' : '', dChange = eloD >= 1000 ? '+' : '';
-        const isProvS = provOn && ELO.isProvisional(p, 'singles', provN);
+        const isProvS = provOn && ELO.isProvisional(p, 'singles', provN, S.activeSport);
         const provBadge = isProvS ? '<span class="badge b-prov" title="Provisional rating (<5 singles matches)">Prov.</span>' : '';
 
         return `<div class="pc" onclick="window._openProfile('${p.id}')">
@@ -657,9 +854,9 @@
             <div class="elo-pill"><div class="elo-pill-v" style="color:var(--blue)">${eloD}</div><div class="elo-pill-l">Doubles (${dChange}${eloD - 1000})</div></div>
           </div>
           <div class="pc-stats">
-            <div class="pc-stat"><div class="pc-sv">${p.matches_played}</div><div class="pc-sl">Total</div></div>
-            <div class="pc-stat"><div class="pc-sv" style="color:#16a34a">${p.wins}</div><div class="pc-sl">Wins</div></div>
-            <div class="pc-stat"><div class="pc-sv" style="color:var(--danger)">${p.losses}</div><div class="pc-sl">Losses</div></div>
+            <div class="pc-stat"><div class="pc-sv">${stats.matches_played}</div><div class="pc-sl">Total</div></div>
+            <div class="pc-stat"><div class="pc-sv" style="color:#16a34a">${stats.wins}</div><div class="pc-sl">Wins</div></div>
+            <div class="pc-stat"><div class="pc-sv" style="color:var(--danger)">${stats.losses}</div><div class="pc-sl">Losses</div></div>
           </div>
           <div class="wbar"><div class="wbar-f" style="width:${wr}%"></div></div>
           <div class="wbar-meta"><span>Win Rate</span><span class="${wrC}">${wr}%</span></div>
@@ -673,9 +870,8 @@
   function renderLeaderboard() {
     const lbType = document.querySelector('#lbTypeToggle .tgl-btn.on')?.dataset.lt || 'singles';
     const isDbl = lbType === 'doubles';
-    const ek = isDbl ? 'elo_d' : 'elo_s';
-    const mpK = isDbl ? 'mp_d' : 'mp_s', wK = isDbl ? 'w_d' : 'w_s', lK = isDbl ? 'l_d' : 'l_s';
-    const otherEk = isDbl ? 'elo_s' : 'elo_d';
+    const type = isDbl ? 'doubles' : 'singles';
+    const otherType = isDbl ? 'singles' : 'doubles';
     const tbody = document.getElementById('lbBody'), empty = document.getElementById('emptyLb'), wrap = document.getElementById('lbWrap');
     const eloHdr = document.getElementById('lbEloHdr'), otherHdr = document.getElementById('lbOtherHdr');
     if (eloHdr) eloHdr.textContent = isDbl ? 'Doubles ELO' : 'Singles ELO';
@@ -685,13 +881,14 @@
 
     const provOn = S.data.settings?.provisional_enabled !== false;
     const provN = (window.SQUASH_CONFIG && window.SQUASH_CONFIG.PROVISIONAL_MATCHES) || 5;
-    const sorted = [...S.data.players].sort((a, b) => (b[ek] ?? 1000) - (a[ek] ?? 1000));
+    const sorted = [...S.data.players].sort((a, b) => getPElo(b, type) - getPElo(a, type));
     tbody.innerHTML = sorted
       .map((p, i) => {
         const r = i + 1, rc = r === 1 ? 'r1' : r === 2 ? 'r2' : r === 3 ? 'r3' : '';
         const medal = r === 1 ? ' 🥇' : r === 2 ? ' 🥈' : r === 3 ? ' 🥉' : '';
-        const elo = p[ek] ?? 1000, otherElo = p[otherEk] ?? 1000;
-        const mp = p[mpK] ?? 0, w = p[wK] ?? 0, l = p[lK] ?? 0;
+        const elo = getPElo(p, type), otherElo = getPElo(p, otherType);
+        const stats = ELO.getTypeStats(p, type, S.activeSport);
+        const mp = stats.played, w = stats.wins, l = stats.losses;
         const wr = mp > 0 ? Math.round((w / mp) * 100) : 0;
         const wrC = wr >= 60 ? 'wr-hi' : wr >= 40 ? 'wr-md' : 'wr-lo';
         const strS = calcStreak(p.id, 'singles'), strD = calcStreak(p.id, 'doubles');
@@ -703,7 +900,7 @@
           if (strD === 1) return 'D:1';
           return '—';
         };
-        const prov = provOn && mp < provN ? ' <span class="badge b-prov">Prov</span>' : '';
+        const prov = provOn && ELO.isProvisional(p, type, provN, S.activeSport) ? ' <span class="badge b-prov">Prov</span>' : '';
         return `<tr>
           <td class="rank-c ${rc}">${r}${medal}</td>
           <td style="font-weight:700">${nameLink(p.id, p.name)}${prov}</td>
@@ -722,14 +919,15 @@
     const tbody = document.getElementById('histBody'), empty = document.getElementById('emptyHist');
     const wrap = document.getElementById('histWrap'), cntEl = document.getElementById('histCount');
     const actCol = document.getElementById('histActCol');
+    const matches = activeMatches();
     if (S.viewMode) actCol.style.display = 'none'; else { actCol.style.display = ''; actCol.textContent = ''; }
-    if (!S.data.matches.length) { tbody.innerHTML = ''; empty.style.display = 'block'; wrap.style.display = 'none'; cntEl.textContent = 'No matches recorded yet.'; return; }
+    if (!matches.length) { tbody.innerHTML = ''; empty.style.display = 'block'; wrap.style.display = 'none'; cntEl.textContent = 'No matches recorded yet for this sport.'; return; }
     empty.style.display = 'none'; wrap.style.display = 'block';
     const confCnt = confirmedMatches().length;
     const pendCnt = pendingMatches().length;
     cntEl.textContent = `${confCnt} confirmed match${confCnt !== 1 ? 'es' : ''}${pendCnt ? ` · ${pendCnt} pending confirmation` : ''} (tap any ELO Δ for math breakdown).`;
 
-    tbody.innerHTML = [...S.data.matches]
+    tbody.innerHTML = [...matches]
       .reverse()
       .map((m) => {
         const tB = m.type === 'doubles' ? '<span class="badge b-dbl">Doubles</span>' : '<span class="badge b-sgl">Singles</span>';
@@ -741,8 +939,10 @@
         const gS = (m.games || []).length
           ? m.games
               .map((g) => {
-                const nil = (g.a === 7 && g.b === 0) || (g.b === 7 && g.a === 0);
-                return `<span style="font-family:var(--mono);font-size:.78rem;${nil ? 'color:var(--danger);font-weight:800;' : ''}">${g.a}-${g.b}</span>`;
+                const nil = SquashSports.getProfile(S.data.settings, S.activeSport).bonuses.sevenNil &&
+                  ((g.a === 7 && g.b === 0) || (g.b === 7 && g.a === 0));
+                const tieBreak = Number.isInteger(g.tiebreak_a) ? ` (${g.tiebreak_a}-${g.tiebreak_b})` : '';
+                return `<span style="font-family:var(--mono);font-size:.78rem;${nil ? 'color:var(--danger);font-weight:800;' : ''}">${g.a}-${g.b}${tieBreak}</span>`;
               })
               .join(' <span style="color:var(--text-3)">·</span> ')
           : `<span style="font-family:var(--mono);font-size:.78rem">${m.score_a}–${m.score_b} sets</span>`;
@@ -800,7 +1000,7 @@
     poolEl.innerHTML = S.data.players
       .map((p) => {
         const on = selectedMuPlayers.has(p.id);
-        return `<button type="button" class="mu-chip${on ? ' on' : ''}" data-mu-pid="${p.id}">${esc(p.name)} (${p.elo_d ?? 1000})</button>`;
+        return `<button type="button" class="mu-chip${on ? ' on' : ''}" data-mu-pid="${p.id}">${esc(p.name)} (${getPElo(p, 'doubles')})</button>`;
       })
       .join('');
 
@@ -913,7 +1113,7 @@
         const [p1, p2] = pr.pids.map((id) => getP(id)); if (!p1 || !p2) continue;
         const wr = pr.mp > 0 ? Math.round((pr.w / pr.mp) * 100) : 0;
         const wrC = wr >= 60 ? 'wr-hi' : wr >= 40 ? 'wr-md' : 'wr-lo';
-        const combElo = (p1.elo_d ?? 1000) + (p2.elo_d ?? 1000);
+        const combElo = getPElo(p1, 'doubles') + getPElo(p2, 'doubles');
         html += `<tr>
           <td><span style="font-weight:800">${esc(p1.name)}</span> <span style="color:var(--text-3)">&amp;</span> <span style="font-weight:800">${esc(p2.name)}</span></td>
           <td>${pr.mp}</td>
@@ -984,17 +1184,28 @@
 
     const isCloud = DB.isCloudEnabled();
     bar.innerHTML = `<span class="share-lbl">🔗 Share:</span>
+      <span class="grp-code-copy">Group code: <strong>${esc(S.slug)}</strong></span>
+      <button class="btn btn-ghost btn-sm" id="btnCopyGroupCode">Copy Code</button>
       <button class="btn btn-wa btn-sm" id="btnWaView">💬 WhatsApp View</button>
       <button class="btn btn-wa btn-sm" id="btnWaEdit">💬 WhatsApp Join</button>
       <button class="btn btn-warn btn-sm" id="btnViewLink">Copy View Link</button>
       <button class="btn btn-o btn-sm" id="btnEditLink">Copy Edit Link</button>
-      <span style="font-size:.69rem;color:var(--text-3)">${isCloud ? 'Short cloud link — live sync for everyone.' : 'Compressed V2 link — connect Supabase in config.js for short cloud links.'}</span>`;
+      <span style="font-size:.69rem;color:var(--text-3)">${isCloud ? 'Short cloud link — live sync for everyone.' : 'Compressed V3 link — connect Supabase in config.js for short cloud links.'}</span>`;
 
     async function getShareUrl(mode) {
       if (isCloud) return WA.baseGroupUrl(S.slug, mode === 'view' ? 'view' : '');
       const enc = await compressData(S.data);
       return buildURL(S.slug, mode, enc);
     }
+
+    document.getElementById('btnCopyGroupCode')?.addEventListener('click', async () => {
+      try {
+        await copyClip(S.slug);
+        toast('✅ Group code copied!');
+      } catch (error) {
+        toast('⚠️ Could not copy group code: ' + error.message);
+      }
+    });
 
     document.getElementById('btnWaView')?.addEventListener('click', async () => {
       const url = await getShareUrl('view');
@@ -1025,7 +1236,37 @@
 
   async function openGroupSettingsModal() {
     if (!(await requireAdminPin('open group settings'))) return;
-    const st = S.data.settings || { ...DB.DEFAULT_SETTINGS };
+    const st = DB.normalizeSettings(S.data.settings);
+    const sportSettings = Object.values(st.sport_profiles).map((profile) => {
+      const scoreFields = profile.scoring.kind === 'sets'
+        ? `<div class="sport-rule-grid">
+            <label>Games to win a set<input type="number" min="1" data-sport-score="${profile.id}:gamesToWin" value="${profile.scoring.gamesToWin}"></label>
+            <label>Set win margin<input type="number" min="1" data-sport-score="${profile.id}:setWinBy" value="${profile.scoring.setWinBy}"></label>
+            <label>Tiebreak target<input type="number" min="1" data-sport-score="${profile.id}:tiebreakPoints" value="${profile.scoring.tiebreakPoints}"></label>
+            <label>Tiebreak win margin<input type="number" min="1" data-sport-score="${profile.id}:tiebreakWinBy" value="${profile.scoring.tiebreakWinBy}"></label>
+          </div>`
+        : `<div class="sport-rule-grid">
+            <label>Points to win a game<input type="number" min="1" data-sport-score="${profile.id}:pointsToWin" value="${profile.scoring.pointsToWin}"></label>
+            <label>Win margin<input type="number" min="1" data-sport-score="${profile.id}:winBy" value="${profile.scoring.winBy}"></label>
+            <label>Point cap (optional)<input type="number" min="1" data-sport-score="${profile.id}:cap" value="${profile.scoring.cap || ''}"></label>
+          </div>`;
+      return `<div class="sport-config-card">
+        <label class="sport-enable"><input type="checkbox" data-sport-enabled="${profile.id}" ${st.enabled_sports.includes(profile.id) ? 'checked' : ''}> <strong>${esc(profile.name)}</strong></label>
+        <details><summary>Scoring &amp; ELO settings</summary>
+          <div class="sport-rule-grid">
+            <label>Default match format<select data-sport-format="${profile.id}">
+              <option value="single" ${profile.defaultFormat === 'single' ? 'selected' : ''}>Single</option>
+              <option value="bo3" ${profile.defaultFormat === 'bo3' ? 'selected' : ''}>Best of 3</option>
+              <option value="bo5" ${profile.defaultFormat === 'bo5' ? 'selected' : ''}>Best of 5</option>
+            </select></label>
+            <label>K: single<input type="number" min="1" data-sport-k="${profile.id}:single" value="${profile.kFactors.single}"></label>
+            <label>K: best of 3<input type="number" min="1" data-sport-k="${profile.id}:bo3" value="${profile.kFactors.bo3}"></label>
+            <label>K: best of 5<input type="number" min="1" data-sport-k="${profile.id}:bo5" value="${profile.kFactors.bo5}"></label>
+            ${scoreFields}
+          </div>
+        </details>
+      </div>`;
+    }).join('');
     openModal(
       '⚙️ Group Settings & Trust',
       `<div class="col" style="gap:12px;">
@@ -1037,6 +1278,9 @@
           <input type="checkbox" id="setProv" ${st.provisional_enabled !== false ? 'checked' : ''} style="width:auto">
           <span><strong>Provisional K-Factor</strong> (first 5 matches: faster calibration, protects veterans)</span>
         </label>
+        <div class="slabel" style="margin:4px 0">Sports, scoring &amp; ELO</div>
+        <p style="font-size:.72rem;color:var(--txt2)">Each sport has its own singles/doubles ratings. Changing these rules recalculates that sport's past ELO.</p>
+        ${sportSettings}
         <div class="slabel" style="margin:4px 0">Club / Tournament Fee Collection</div>
         <label style="display:flex;align-items:center;gap:8px;text-transform:none;font-size:.82rem;cursor:pointer;">
           <input type="checkbox" id="setFeeOn" ${st.fee_enabled ? 'checked' : ''} style="width:auto">
@@ -1051,8 +1295,56 @@
     );
 
     document.getElementById('btnSaveSettings')?.addEventListener('click', async () => {
+      const enabled_sports = [...document.querySelectorAll('[data-sport-enabled]:checked')].map((checkbox) => checkbox.dataset.sportEnabled);
+      if (!enabled_sports.length) {
+        alert('Enable at least one sport.');
+        return;
+      }
+      const sport_profiles = { ...st.sport_profiles };
+      for (const profile of Object.values(sport_profiles)) {
+        const kFactors = {};
+        for (const format of ['single', 'bo3', 'bo5']) {
+          const value = Number(document.querySelector(`[data-sport-k="${profile.id}:${format}"]`)?.value);
+          if (!Number.isInteger(value) || value < 1) {
+            alert(`${profile.name}: each K factor must be a positive whole number.`);
+            return;
+          }
+          kFactors[format] = value;
+        }
+        profile.kFactors = kFactors;
+        profile.defaultFormat = document.querySelector(`[data-sport-format="${profile.id}"]`)?.value || profile.defaultFormat;
+        if (profile.scoring.kind === 'sets') {
+          for (const key of ['gamesToWin', 'setWinBy', 'tiebreakPoints', 'tiebreakWinBy']) {
+            const value = Number(document.querySelector(`[data-sport-score="${profile.id}:${key}"]`)?.value);
+            if (!Number.isInteger(value) || value < 1) {
+              alert(`${profile.name}: scoring values must be positive whole numbers.`);
+              return;
+            }
+            profile.scoring[key] = value;
+          }
+          profile.scoring.tiebreakAt = profile.scoring.gamesToWin;
+        } else {
+          for (const key of ['pointsToWin', 'winBy']) {
+            const value = Number(document.querySelector(`[data-sport-score="${profile.id}:${key}"]`)?.value);
+            if (!Number.isInteger(value) || value < 1) {
+              alert(`${profile.name}: scoring values must be positive whole numbers.`);
+              return;
+            }
+            profile.scoring[key] = value;
+          }
+          const capInput = document.querySelector(`[data-sport-score="${profile.id}:cap"]`);
+          const cap = Number(capInput?.value);
+          if (capInput?.value.trim() && (!Number.isInteger(cap) || cap < profile.scoring.pointsToWin)) {
+            alert(`${profile.name}: the point cap must be at least the points-to-win value.`);
+            return;
+          }
+          profile.scoring.cap = capInput?.value.trim() ? cap : null;
+        }
+      }
       const nextSettings = {
         ...st,
+        enabled_sports,
+        sport_profiles,
         require_confirmation: document.getElementById('setReqConf').checked,
         provisional_enabled: document.getElementById('setProv').checked,
         fee_enabled: document.getElementById('setFeeOn').checked,
@@ -1064,11 +1356,27 @@
       const pinHash = newPin ? await DB.sha256Hex(newPin) : undefined;
       S.data.settings = nextSettings;
       if (pinHash !== undefined) S.data.admin_pin_hash = pinHash;
+      if (!enabled_sports.includes(S.activeSport)) {
+        S.activeSport = enabled_sports[0];
+        localStorage.setItem(`sq_elo_active_sport_${S.slug}`, S.activeSport);
+      }
       recalcAll();
-      if (!S.viewMode) await DB.updateGroupSettings(S.slug, S.name, nextSettings, pinHash);
+      let cloudSyncError = null;
+      try {
+        if (!S.viewMode) await DB.updateGroupSettings(S.slug, S.name, nextSettings, pinHash);
+      } catch (error) {
+        cloudSyncError = error;
+      }
       closeModal();
+      renderSportSwitcher();
+      const defaultFormat = SquashSports.getProfile(S.data.settings, S.activeSport).defaultFormat;
+      document.querySelectorAll('#fmtToggle .tgl-btn').forEach((button) => {
+        button.classList.toggle('on', button.dataset.f === defaultFormat);
+      });
+      renderGameInputs();
       refreshAll();
-      toast('✅ Group settings saved!');
+      if (cloudSyncError) toast('⚠️ Settings saved locally; cloud sync failed: ' + cloudSyncError.message);
+      else toast('✅ Group settings saved!');
     });
   }
 
@@ -1243,14 +1551,27 @@
       S.storageSource = loaded.source;
       S.data = loaded.data;
       if (loaded.source === 'cloud' && !loaded.exists && !S.viewMode) {
-        // Auto-register group if opened directly via ?group=slug
-        await DB.createGroup(slug, slug, '');
+        // Auto-register direct links, preserving any existing local-only data.
+        await DB.createGroup(slug, S.data.name || slug, '');
+        if (S.data.players.length || S.data.matches.length || S.data.tournaments.length || S.data.payments.length) {
+          await DB.replaceAllGroupData(slug, S.data.name || slug, S.data);
+        }
       }
     }
 
     if (!S.data.tournaments) S.data.tournaments = [];
     if (!S.data.payments) S.data.payments = [];
-    if (!S.data.settings) S.data.settings = { ...DB.DEFAULT_SETTINGS };
+    S.data.settings = DB.normalizeSettings(S.data.settings);
+    const activeSportPreference = localStorage.getItem(`sq_elo_active_sport_${slug}`);
+    const enabledSports = SquashSports.listEnabled(S.data.settings);
+    S.activeSport = enabledSports.some((sport) => sport.id === activeSportPreference)
+      ? activeSportPreference
+      : S.data.settings.active_sport;
+    renderSportSwitcher();
+    const initialFormat = SquashSports.getProfile(S.data.settings, S.activeSport).defaultFormat;
+    document.querySelectorAll('#fmtToggle .tgl-btn').forEach((button) => {
+      button.classList.toggle('on', button.dataset.f === initialFormat);
+    });
     for (const p of S.data.players) { if (p.tournament_wins === undefined) p.tournament_wins = 0; }
 
     // Ensure consistent ratings from immutable match ledger
@@ -1258,6 +1579,12 @@
     if (needsMig || S.data.matches.length) {
       ELO.recalcAllData(S.data);
       persistLocal();
+    }
+    for (const player of S.data.players) {
+      for (const sport of enabledSports) {
+        ELO.ensureSportRating(player, sport.id, 'singles');
+        ELO.ensureSportRating(player, sport.id, 'doubles');
+      }
     }
 
     const meta = DB.getLocalGroups();
@@ -1346,6 +1673,8 @@
   }
 
   function showWelcome() {
+    const sportSwitcher = document.getElementById('sportSwitcher');
+    if (sportSwitcher) sportSwitcher.style.display = 'none';
     document.getElementById('welcomeScr').style.display = 'flex';
     document.getElementById('appHdr').style.display = 'none';
     document.getElementById('appBnav').style.display = 'none';
@@ -1373,19 +1702,46 @@
 
     const ni = document.getElementById('newName'), si = document.getElementById('newSlug');
     ni.addEventListener('input', () => {
-      if (!si.dataset.m) si.value = ni.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+      if (!ni.value.trim()) {
+        si.value = '';
+        return;
+      }
+      si.dataset.suffix = si.dataset.suffix || randomCodeSuffix();
+      si.value = generatedGroupCode(ni.value, si.dataset.suffix);
     });
-    si.addEventListener('input', () => (si.dataset.m = '1'));
 
     document.getElementById('btnCreate').addEventListener('click', async () => {
       const name = ni.value.trim();
-      let s = si.value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
       if (!name) { alert('Enter a group name.'); return; }
-      if (!s) s = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+      si.dataset.suffix = si.dataset.suffix || randomCodeSuffix();
+      si.value = generatedGroupCode(name, si.dataset.suffix);
+      let s = si.value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
       if (!s) { alert('Enter a valid group code.'); return; }
       const pin = document.getElementById('newAdminPin').value.trim();
       try {
-        await DB.createGroup(s, name, pin);
+        let created = false;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          if (DB.getLocalGroups()[s]) {
+            si.dataset.suffix = randomCodeSuffix();
+            s = generatedGroupCode(name, si.dataset.suffix);
+            si.value = s;
+            continue;
+          }
+          try {
+            await DB.createGroup(s, name, pin);
+            created = true;
+            break;
+          } catch (error) {
+            if (error.code === '23505' && attempt < 3) {
+              si.dataset.suffix = randomCodeSuffix();
+              s = generatedGroupCode(name, si.dataset.suffix);
+              si.value = s;
+              continue;
+            }
+            throw error;
+          }
+        }
+        if (!created) throw new Error('Could not generate an unused group code. Try again.');
         location.href = buildURL(s, '', '');
       } catch (err) {
         alert('Could not create group: ' + err.message);
@@ -1405,11 +1761,33 @@
      EVENT LISTENERS
   ═══════════════════════════════════════ */
   function attachListeners() {
+    document.getElementById('activeSportSelect')?.addEventListener('change', (event) => {
+      S.activeSport = event.target.value;
+      localStorage.setItem(`sq_elo_active_sport_${S.slug}`, S.activeSport);
+      quickScoreChoice = null;
+      renderSportSwitcher();
+      const currentType = document.querySelector('#typeToggle .tgl-btn.on')?.dataset.t || 'singles';
+      fillSelects(currentType);
+      const format = SquashSports.getProfile(S.data.settings, S.activeSport).defaultFormat;
+      document.querySelectorAll('#fmtToggle .tgl-btn').forEach((button) => {
+        button.classList.toggle('on', button.dataset.f === format);
+      });
+      renderGameInputs();
+      refreshAll();
+    });
+
     document.getElementById('btnOpenSettings')?.addEventListener('click', openGroupSettingsModal);
     document.getElementById('btnOpenPayments')?.addEventListener('click', openPaymentsModal);
     document.getElementById('btnWaLeaderboard')?.addEventListener('click', () => {
       const lbType = document.querySelector('#lbTypeToggle .tgl-btn.on')?.dataset.lt || 'singles';
-      WA.shareLeaderboard(S.slug, S.name, S.data.players, lbType);
+      WA.shareLeaderboard(
+        S.slug,
+        S.name,
+        S.data.players,
+        lbType,
+        S.activeSport,
+        SquashSports.getProfile(S.data.settings, S.activeSport).name
+      );
     });
 
     // Entry mode toggle (Quick vs Detailed)
@@ -1461,7 +1839,7 @@
       const n = document.getElementById('newPlayerName').value.trim();
       if (!n) { alert('Enter a player name.'); return; }
       if (getPByName(n)) { alert('Player already exists.'); return; }
-      const p = { id: genId(), name: n, elo_s: 1000, elo_d: 1000, matches_played: 0, wins: 0, losses: 0, mp_s: 0, w_s: 0, l_s: 0, mp_d: 0, w_d: 0, l_d: 0, tournament_wins: 0 };
+      const p = { id: genId(), name: n, elo_s: 1000, elo_d: 1000, matches_played: 0, wins: 0, losses: 0, mp_s: 0, w_s: 0, l_s: 0, mp_d: 0, w_d: 0, l_d: 0, sport_ratings: {}, tournament_wins: 0 };
       S.data.players.push(p);
       persistLocal();
       try { await DB.addPlayer(S.slug, p); } catch (err) { toast('⚠️ Cloud sync issue: ' + err.message); }
@@ -1499,20 +1877,61 @@
         sa = quickScoreChoice.sa;
         sb = quickScoreChoice.sb;
       } else {
-        const maxG = fmt === 'bo5' ? 5 : fmt === 'bo3' ? 3 : 1, winT = fmt === 'bo5' ? 3 : fmt === 'bo3' ? 2 : 1;
+        const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
+        const maxG = fmt === 'bo5' ? 5 : fmt === 'bo3' ? 3 : 1;
+        const winTarget = fmt === 'bo5' ? 3 : fmt === 'bo3' ? 2 : 1;
         for (let i = 1; i <= maxG; i++) {
-          const av = parseInt(document.getElementById(`${pfx}_g${i}_a`)?.value), bv = parseInt(document.getElementById(`${pfx}_g${i}_b`)?.value);
-          if (isNaN(av) || isNaN(bv)) { if (i <= winT) { res.innerHTML = `<p style="color:var(--danger);margin-top:10px">Fill at least ${winT} game score${winT > 1 ? 's' : ''}.</p>`; return; } break; }
-          if (av < 0 || bv < 0) { res.innerHTML = '<p style="color:var(--danger);margin-top:10px">Points cannot be negative.</p>'; return; }
-          if (av === bv) { res.innerHTML = '<p style="color:var(--danger);margin-top:10px">Game scores cannot be tied.</p>'; return; }
-          if (Math.max(av, bv) < 7) { res.innerHTML = '<p style="color:var(--danger);margin-top:10px">A game must be won with at least 7 points.</p>'; return; }
-          games.push({ a: av, b: bv });
+          const av = parseInt(document.getElementById(`${pfx}_g${i}_a`)?.value, 10);
+          const bv = parseInt(document.getElementById(`${pfx}_g${i}_b`)?.value, 10);
+          if (Number.isNaN(av) || Number.isNaN(bv)) {
+            if (i <= winTarget) {
+              res.innerHTML = `<p style="color:var(--danger);margin-top:10px">Fill at least ${winTarget} score${winTarget > 1 ? 's' : ''}.</p>`;
+              return;
+            }
+            break;
+          }
+          if (profile.scoring.kind === 'sets') {
+            const tieBreakA = parseInt(document.getElementById(`${pfx}_tb${i}_a`)?.value, 10);
+            const tieBreakB = parseInt(document.getElementById(`${pfx}_tb${i}_b`)?.value, 10);
+            const setWinner = SquashSports.setWinner(av, bv, tieBreakA, tieBreakB, profile.scoring);
+            if (!setWinner) {
+              res.innerHTML = `<p style="color:var(--danger);margin-top:10px">Set ${i} needs a valid ${profile.scoring.gamesToWin}-game score; for ${profile.scoring.tiebreakAt + 1}–${profile.scoring.tiebreakAt}, enter a valid tiebreak score.</p>`;
+              return;
+            }
+            const set = { a: av, b: bv };
+            if (Math.max(av, bv) === profile.scoring.tiebreakAt + 1 && Math.min(av, bv) === profile.scoring.tiebreakAt) {
+              set.tiebreak_a = tieBreakA;
+              set.tiebreak_b = tieBreakB;
+            }
+            games.push(set);
+            if (setWinner === 'a') sa++;
+            else sb++;
+          } else {
+            if (!SquashSports.isWinningRallyGame(av, bv, profile.scoring)) {
+              res.innerHTML = `<p style="color:var(--danger);margin-top:10px">Game ${i} must reach ${profile.scoring.pointsToWin} and be won by ${profile.scoring.winBy}${profile.scoring.cap ? ` (maximum ${profile.scoring.cap})` : ''}.</p>`;
+              return;
+            }
+            games.push({ a: av, b: bv });
+            if (av > bv) sa++;
+            else sb++;
+          }
+          if (sa === winTarget || sb === winTarget) {
+            const extraScores = Array.from({ length: maxG - i }, (_, index) => index + i + 1)
+              .some((setIndex) => document.getElementById(`${pfx}_g${setIndex}_a`)?.value || document.getElementById(`${pfx}_g${setIndex}_b`)?.value);
+            if (extraScores) {
+              res.innerHTML = '<p style="color:var(--danger);margin-top:10px">Scores cannot include games after the match is decided.</p>';
+              return;
+            }
+            break;
+          }
         }
-        for (const g of games) { if (g.a > g.b) sa++; else sb++; }
-        if (sa !== winT && sb !== winT) { res.innerHTML = `<p style="color:var(--danger);margin-top:10px">Winner must reach ${winT} game win${winT > 1 ? 's' : ''}. Current: ${sa}–${sb}.</p>`; return; }
+        if (sa !== winTarget && sb !== winTarget) {
+          res.innerHTML = `<p style="color:var(--danger);margin-top:10px">Winner must reach ${winTarget} ${profile.scoring.kind === 'sets' ? 'sets' : 'games'}. Current: ${sa}–${sb}.</p>`;
+          return;
+        }
       }
 
-      const match = await recordMatch({ date, type: isDbl ? 'doubles' : 'singles', format: fmt, team_a, team_b, games, score_a: sa, score_b: sb });
+      const match = await recordMatch({ date, type: isDbl ? 'doubles' : 'singles', sport_id: S.activeSport, format: fmt, team_a, team_b, games, score_a: sa, score_b: sb });
       quickScoreChoice = null;
       renderGameInputs();
       refreshAll();
@@ -1539,7 +1958,7 @@
       res.innerHTML = `<div class="res-card${isPending ? ' pending' : ''}">
         <div class="res-title">${isPending ? '⏳ Logged — Waiting Opponent Confirmation' : `✅ ${esc(wNames)} wins!`} <span style="font-size:.8rem;font-weight:500;color:var(--text-2)">(${typeLabel})</span></div>
         <div class="res-meta">
-          <div class="res-mi"><div class="res-mlbl">Games</div><strong>${match.score_a}–${match.score_b}</strong></div>
+          <div class="res-mi"><div class="res-mlbl">${SquashSports.getProfile(S.data.settings, S.activeSport).scoring.kind === 'sets' ? 'Sets' : 'Games'}</div><strong>${match.score_a}–${match.score_b}</strong></div>
           ${games.length ? `<div class="res-mi"><div class="res-mlbl">Points</div><strong>${wPts}–${lPts}</strong></div>` : '<div class="res-mi"><div class="res-mlbl">Entry</div><strong>⚡ Quick</strong></div>'}
           ${match.point_diff_bonus > 0 ? `<div class="res-mi"><div class="res-mlbl">Diff Bonus</div><strong style="color:var(--court-mid)">+${match.point_diff_bonus}</strong></div>` : ''}
         </div>
@@ -1564,7 +1983,7 @@
       renderMatchupsPage();
     });
     document.getElementById('btnGenMatchups')?.addEventListener('click', () => {
-      lastMuSuggestions = ELO.generateBalancedDoubles(S.data.players, [...selectedMuPlayers]);
+      lastMuSuggestions = ELO.generateBalancedDoubles(S.data.players, [...selectedMuPlayers], S.activeSport);
       renderMuSuggestions(lastMuSuggestions);
     });
 
@@ -1610,7 +2029,7 @@
     // Export / Import / Reset / Delete Group
     document.getElementById('btnExport').addEventListener('click', () => {
       const b = new Blob([JSON.stringify(S.data, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `squash-elo-${S.slug}.json`; a.click();
+      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `racket-elo-${S.slug}.json`; a.click();
     });
     document.getElementById('btnImport').addEventListener('click', () => { if (!S.viewMode) document.getElementById('importFile').click(); });
     document.getElementById('importFile').addEventListener('change', function (e) {
@@ -1618,17 +2037,24 @@
       const f = e.target.files[0]; if (!f) return;
       const r = new FileReader();
       r.onload = async (ev) => {
+        const previousData = S.data;
         try {
           if (!(await requireAdminPin('import group data'))) return;
           const imp = JSON.parse(ev.target.result);
-          if (!imp.players || !imp.matches) throw 0;
+          if (!Array.isArray(imp.players) || !Array.isArray(imp.matches)) throw new Error('The file is missing players or matches.');
           if (!confirm(`Import ${imp.players.length} players & ${imp.matches.length} matches? Replaces current data.`)) return;
           S.data = { ...S.data, ...imp, settings: { ...DB.DEFAULT_SETTINGS, ...(imp.settings || {}) } };
           recalcAll();
           await DB.replaceAllGroupData(S.slug, S.name, S.data);
           refreshAll();
           toast('✅ Imported successfully!');
-        } catch (_) { alert('Invalid file.'); }
+        } catch (error) {
+          S.data = previousData;
+          recalcAll();
+          refreshAll();
+          console.error('Group import failed:', error);
+          alert('Could not import file: ' + error.message);
+        }
       };
       r.readAsText(f); e.target.value = '';
     });
@@ -1637,10 +2063,14 @@
       if (S.viewMode) return;
       if (!(await requireAdminPin('reset the group'))) return;
       if (confirm('Delete ALL players and matches?') && confirm('Final confirmation — cannot be undone.')) {
-        S.data = { ...S.data, players: [], matches: [], tournaments: [] };
-        await DB.resetGroupCloud(S.slug, S.name);
-        refreshAll();
-        document.getElementById('recordResult').innerHTML = '';
+        try {
+          await DB.resetGroupCloud(S.slug, S.name);
+          S.data = { ...S.data, players: [], matches: [], tournaments: [], settings: DB.defaultSettings() };
+          refreshAll();
+          document.getElementById('recordResult').innerHTML = '';
+        } catch (error) {
+          alert('Could not reset group: ' + error.message);
+        }
       }
     });
 
@@ -1648,8 +2078,12 @@
       if (S.viewMode) return;
       if (!(await requireAdminPin('delete this group permanently'))) return;
       if (!confirm(`Delete group "${S.name}" permanently?`)) return;
-      await DB.deleteGroup(S.slug);
-      location.href = location.origin + location.pathname;
+      try {
+        await DB.deleteGroup(S.slug);
+        location.href = location.origin + location.pathname;
+      } catch (error) {
+        alert('Could not delete group: ' + error.message);
+      }
     });
 
     document.getElementById('btnSwitch').addEventListener('click', () => { location.href = location.origin + location.pathname; });
@@ -1780,7 +2214,7 @@
       hof('💀', 'Most 7-0 Games Won', (p) => sc.nilW[p.id] || 0, (p) => `${sc.nilW[p.id] || 0} games`, null),
       hof('⚡', 'Most BO3 Sweeps', (p) => sc.bo3W[p.id] || 0, (p) => `${sc.bo3W[p.id] || 0} sweeps`, null),
       hof('👑', 'Most BO5 Sweeps', (p) => sc.bo5W[p.id] || 0, (p) => `${sc.bo5W[p.id] || 0} sweeps`, null),
-      hof('🏅', 'Most Career Wins', (p) => p.wins || 0, (p) => `${p.wins || 0} wins`, null),
+      hof('🏅', 'Most Career Wins', (p) => getPlayerStats(p).wins, (p) => `${getPlayerStats(p).wins} wins`, null),
       hof('📅', 'Most Days at #1', (p) => sc.dAt1S[p.id] || 0, (p) => `${sc.dAt1S[p.id] || 0} days`, null),
       hof('👑', 'Longest Single Reign', (p) => sc.mRgS[p.id] || 0, (p) => `${sc.mRgS[p.id] || 0} days`, null),
       hof('📈', 'Best Monthly ELO Gain', (p) => sc.bestMG[p.id]?.val || 0, (p) => (sc.bestMG[p.id]?.val ? `+${sc.bestMG[p.id].val} (${sc.bestMG[p.id].mo})` : '—'), null),
@@ -1830,22 +2264,23 @@
     const mx = (arr, fn) => Math.max(...arr.map(fn), 1);
     const mxPk = mx(ps, (p) => Math.max((sc.pkS[p.id]?.elo || 1000) - 1000, (sc.pkD[p.id]?.elo || 1000) - 1000));
     const mxD = mx(ps, (p) => sc.dAt1S[p.id] || 0);
-    const mxMp = mx(ps, (p) => p.matches_played || 0);
+    const mxMp = mx(ps, (p) => getPlayerStats(p).matches_played);
     const mxUp = mx(ps, (p) => sc.upCnt[p.id] || 0);
     const mxSt = mx(ps, (p) => Math.max(sc.lsS[p.id]?.len || 0, sc.lsD[p.id]?.len || 0));
     const mxSos = mx(ps, (p) => Math.max((sc.sos[p.id]?.n || 0) > 0 ? sc.sos[p.id].sum / sc.sos[p.id].n : 1000, 1000)) - 1000;
     const scores = ps
       .map((p) => {
+        const stats = getPlayerStats(p);
         const pkD = (Math.max((sc.pkS[p.id]?.elo || 1000) - 1000, (sc.pkD[p.id]?.elo || 1000) - 1000) / mxPk) * 25;
         const d1D = ((sc.dAt1S[p.id] || 0) / mxD) * 20;
-        const wrD = (p.matches_played > 0 ? p.wins / p.matches_played : 0) * 15;
-        const acD = ((p.matches_played || 0) / mxMp) * 15;
+        const wrD = (stats.matches_played > 0 ? stats.wins / stats.matches_played : 0) * 15;
+        const acD = (stats.matches_played / mxMp) * 15;
         const upD = ((sc.upCnt[p.id] || 0) / mxUp) * 10;
         const stD = (Math.max(sc.lsS[p.id]?.len || 0, sc.lsD[p.id]?.len || 0) / mxSt) * 10;
         const sosAvg = sc.sos[p.id]?.n > 0 ? sc.sos[p.id].sum / sc.sos[p.id].n : 1000;
         const soD = mxSos > 0 ? (Math.max(sosAvg - 1000, 0) / mxSos) * 5 : 0;
         const tot = Math.min(pkD + d1D + wrD + acD + upD + stD + soD, 100);
-        return { p, tot: Math.round(tot * 10) / 10, pkD, d1D, wrD, acD, upD, stD, soD };
+        return { p, stats, tot: Math.round(tot * 10) / 10, pkD, d1D, wrD, acD, upD, stD, soD };
       })
       .sort((a, b) => b.tot - a.tot);
 
@@ -1859,7 +2294,7 @@
         <td><span class="goat-big">${g.tot.toFixed(1)}</span><span style="font-size:.65rem;color:var(--txt3)">/100</span></td>
         <td class="elo-c">${Math.max(sc.pkS[g.p.id]?.elo || 1000, sc.pkD[g.p.id]?.elo || 1000)}</td>
         <td>${sc.dAt1S[g.p.id] || 0}d</td>
-        <td class="${g.p.matches_played > 0 && g.p.wins / g.p.matches_played >= 0.6 ? 'wr-hi' : g.p.matches_played > 0 && g.p.wins / g.p.matches_played >= 0.4 ? 'wr-md' : 'wr-lo'}">${g.p.matches_played > 0 ? Math.round((g.p.wins / g.p.matches_played) * 100) : 0}%</td>
+        <td class="${g.stats.matches_played > 0 && g.stats.wins / g.stats.matches_played >= 0.6 ? 'wr-hi' : g.stats.matches_played > 0 && g.stats.wins / g.stats.matches_played >= 0.4 ? 'wr-md' : 'wr-lo'}">${g.stats.matches_played > 0 ? Math.round((g.stats.wins / g.stats.matches_played) * 100) : 0}%</td>
         <td>${sc.upCnt[g.p.id] || 0}</td>
         <td>${Math.max(sc.lsS[g.p.id]?.len || 0, sc.lsD[g.p.id]?.len || 0)}</td>
       </tr>`;
@@ -1875,14 +2310,15 @@
     const mx = (arr, fn) => Math.max(...arr.map(fn), 1);
     const mxPk = mx(ps, (p) => Math.max((sc.pkS[p.id]?.elo || 1000) - 1000, (sc.pkD[p.id]?.elo || 1000) - 1000));
     const mxD = mx(ps, (p) => sc.dAt1S[p.id] || 0);
-    const mxMp = mx(ps, (p) => p.matches_played || 0);
+    const mxMp = mx(ps, (p) => getPlayerStats(p).matches_played);
     const mxUp = mx(ps, (p) => sc.upCnt[p.id] || 0);
     const mxSt = mx(ps, (p) => Math.max(sc.lsS[p.id]?.len || 0, sc.lsD[p.id]?.len || 0));
     const mxSos = mx(ps, (p) => Math.max((sc.sos[p.id]?.n || 0) > 0 ? sc.sos[p.id].sum / sc.sos[p.id].n : 1000, 1000)) - 1000;
     const pkD = (Math.max((sc.pkS[pid]?.elo || 1000) - 1000, (sc.pkD[pid]?.elo || 1000) - 1000) / mxPk) * 25;
     const d1D = ((sc.dAt1S[pid] || 0) / mxD) * 20;
-    const wrD = (g.matches_played > 0 ? g.wins / g.matches_played : 0) * 15;
-    const acD = ((g.matches_played || 0) / mxMp) * 15;
+    const stats = getPlayerStats(g);
+    const wrD = (stats.matches_played > 0 ? stats.wins / stats.matches_played : 0) * 15;
+    const acD = (stats.matches_played / mxMp) * 15;
     const upD = ((sc.upCnt[pid] || 0) / mxUp) * 10;
     const stD = (Math.max(sc.lsS[pid]?.len || 0, sc.lsD[pid]?.len || 0) / mxSt) * 10;
     const sosAvg = sc.sos[pid]?.n > 0 ? sc.sos[pid].sum / sc.sos[pid].n : 1000;
@@ -1947,9 +2383,8 @@
     if (!el) return;
     if (!ps.length) { el.innerHTML = '<div class="empty"><div class="empty-ico">🚀</div><p class="empty-txt">Add players first.</p></div>'; return; }
     const renderForType = (type) => {
-      const ek = type === 'doubles' ? 'elo_d' : 'elo_s';
-      const sorted = [...ps].sort((a, b) => (b[ek] ?? 1000) - (a[ek] ?? 1000));
-      const top = sorted[0], topElo = top[ek] ?? 1000;
+      const sorted = [...ps].sort((a, b) => getPElo(b, type) - getPElo(a, type));
+      const top = sorted[0], topElo = getPElo(top, type);
       const getAvgGain = (pid) => {
         const wins = confirmedMatches().filter((m) => m.type === type && [...(m.winner === 'a' ? m.team_a : m.team_b)].includes(pid));
         const gains = wins.map((m) => m.elo_changes?.[pid] || 0).filter((v) => v > 0);
@@ -1957,7 +2392,7 @@
       };
       return sorted
         .map((p) => {
-          const pElo = p[ek] ?? 1000; const gap = topElo - pElo; const isKing = p.id === top.id;
+          const pElo = getPElo(p, type); const gap = topElo - pElo; const isKing = p.id === top.id;
           const avgGain = getAvgGain(p.id);
           const winsNeeded = isKing ? 0 : Math.ceil(gap / avgGain);
           const optimistic = isKing ? 0 : Math.ceil(gap / (avgGain * 1.5));
@@ -1978,13 +2413,12 @@
     const probColor = (p) => (p >= 0.9 ? '#14532d' : p >= 0.7 ? '#15803d' : p >= 0.55 ? '#65a30d' : p >= 0.45 ? '#78716c' : p >= 0.3 ? '#b45309' : p >= 0.1 ? '#dc2626' : '#991b1b');
     const bgColor = (p) => (p >= 0.9 ? '#dcfce7' : p >= 0.7 ? '#f0fdf4' : p >= 0.55 ? '#fafff4' : p >= 0.45 ? '#f5f5f4' : p >= 0.3 ? '#fff7ed' : p >= 0.1 ? '#fef2f2' : '#fee2e2');
     const probTbl = (type) => {
-      const ek = type === 'doubles' ? 'elo_d' : 'elo_s';
       let t = `<div class="prob-outer"><table class="prob-t"><thead><tr><th>↓ vs →</th>${ps.map((p) => `<th>${esc(p.name)}</th>`).join('')}</tr></thead><tbody>`;
       for (const a of ps) {
         t += `<tr><th style="text-align:left">${esc(a.name)}</th>`;
         for (const b of ps) {
           if (a.id === b.id) { t += `<td class="prob-self">—</td>`; continue; }
-          const eA = a[ek] ?? 1000, eB = b[ek] ?? 1000;
+          const eA = getPElo(a, type), eB = getPElo(b, type);
           const p = 1 / (1 + Math.pow(10, (eB - eA) / 400));
           t += `<td style="background:${bgColor(p)};color:${probColor(p)}">${Math.round(p * 100)}%</td>`;
         }
@@ -2024,8 +2458,8 @@
     const el = document.getElementById('an-milestones'), sc = SC(), ps = S.data.players;
     if (!el) return;
     if (!ps.length) { el.innerHTML = '<div class="empty"><div class="empty-ico">🎯</div><p class="empty-txt">No players yet.</p></div>'; return; }
-    const peakOf = (p) => Math.max(sc.pkS[p.id]?.elo || 1000, sc.pkD[p.id]?.elo || 1000, p.elo_s ?? 1000, p.elo_d ?? 1000);
-    const curOf = (p) => Math.max(p.elo_s ?? 1000, p.elo_d ?? 1000);
+    const peakOf = (p) => Math.max(sc.pkS[p.id]?.elo || 1000, sc.pkD[p.id]?.elo || 1000, getPElo(p, 'singles'), getPElo(p, 'doubles'));
+    const curOf = (p) => Math.max(getPElo(p, 'singles'), getPElo(p, 'doubles'));
     let html = '<div class="card"><div class="card-title">🎯 ELO Milestones</div><p style="font-size:.75rem;color:var(--txt2);margin-bottom:14px">Based on <em>peak</em> ELO ever. Achieved milestones remain permanent.</p>';
     for (const p of [...ps].sort((a, b) => peakOf(b) - peakOf(a))) {
       const peak = peakOf(p), cur = curOf(p);
@@ -2044,14 +2478,18 @@
     if (!el) return;
     if (ps.length < 2) { el.innerHTML = '<div class="empty"><div class="empty-ico">🧬</div><p class="empty-txt">Need 2+ players for similarity analysis.</p></div>'; return; }
     const norm = (v, mn, mx) => (mx > mn ? (v - mn) / (mx - mn) : 0);
-    const feat = (p) => [
-      p.elo_s ?? 1000, p.elo_d ?? 1000,
-      p.matches_played > 0 ? p.wins / p.matches_played : 0,
-      p.matches_played > 0 ? (p.mp_s ?? 0) / p.matches_played : 0.5,
-      p.wins > 0 ? (sc.upCnt[p.id] || 0) / p.wins : 0,
-      Math.max(sc.lsS[p.id]?.len || 0, sc.lsD[p.id]?.len || 0) / 10,
-      sc.sos[p.id]?.n > 0 ? sc.sos[p.id].sum / sc.sos[p.id].n / 1200 : 0,
-    ];
+    const feat = (p) => {
+      const stats = getPlayerStats(p);
+      const singles = ELO.getTypeStats(p, 'singles', S.activeSport);
+      return [
+        getPElo(p, 'singles'), getPElo(p, 'doubles'),
+        stats.matches_played > 0 ? stats.wins / stats.matches_played : 0,
+        stats.matches_played > 0 ? singles.played / stats.matches_played : 0.5,
+        stats.wins > 0 ? (sc.upCnt[p.id] || 0) / stats.wins : 0,
+        Math.max(sc.lsS[p.id]?.len || 0, sc.lsD[p.id]?.len || 0) / 10,
+        sc.sos[p.id]?.n > 0 ? sc.sos[p.id].sum / sc.sos[p.id].n / 1200 : 0,
+      ];
+    };
     const feats = ps.map((p) => feat(p));
     const numF = feats[0].length;
     const mns = Array.from({ length: numF }, (_, i) => Math.min(...feats.map((f) => f[i])));
@@ -2228,12 +2666,12 @@
     const sc = SC(), ps = S.data.players, wrap = document.getElementById('graveyardWrap');
     if (!ps.length) { wrap.innerHTML = '<div class="empty"><div class="empty-ico">☠️</div><p class="empty-txt">No players to haunt yet.</p></div>'; return; }
     const gc = (ico, lbl, player, val, sub) => `<div class="gc"><div class="gc-ico">${ico}</div><div class="gc-lbl">${lbl}</div><div class="gc-name">${esc(player || '—')}</div><div class="gc-val">${val}</div><div class="gc-sub">${sub}</div></div>`;
-    const bf = ps.map((p) => ({ p, fall: Math.max((sc.pkS[p.id]?.elo || 1000) - (p.elo_s ?? 1000), (sc.pkD[p.id]?.elo || 1000) - (p.elo_d ?? 1000)) })).sort((a, b) => b.fall - a.fall)[0];
+    const bf = ps.map((p) => ({ p, fall: Math.max((sc.pkS[p.id]?.elo || 1000) - getPElo(p, 'singles'), (sc.pkD[p.id]?.elo || 1000) - getPElo(p, 'doubles')) })).sort((a, b) => b.fall - a.fall)[0];
     const wm = ps.map((p) => { let worst = { val: 0, mo: null }; for (const [mo, v] of Object.entries(sc.monthG[p.id] || {})) { if (v < 0 && -v > worst.val) worst = { val: -v, mo }; } return { p, worst }; }).sort((a, b) => b.worst.val - a.worst.val)[0];
     const ms = ps.map((p) => ({ p, n: sc.swptN[p.id] || 0 })).sort((a, b) => b.n - a.n)[0];
     const ls = ps.map((p) => ({ p, len: sc.maxLStr[p.id]?.len || 0 })).sort((a, b) => b.len - a.len)[0];
     const bl = ps.map((p) => ({ p, v: sc.mLs[p.id]?.val || 0, d: sc.mLs[p.id]?.date })).sort((a, b) => b.v - a.v)[0];
-    const under = ps.map((p) => ({ p, below: Math.max(0, 1000 - (p.elo_s ?? 1000), 1000 - (p.elo_d ?? 1000)) })).sort((a, b) => b.below - a.below)[0];
+    const under = ps.map((p) => ({ p, below: Math.max(0, 1000 - getPElo(p, 'singles'), 1000 - getPElo(p, 'doubles')) })).sort((a, b) => b.below - a.below)[0];
     wrap.innerHTML = `<div class="grave-page"><div class="grave-hdr">☠️ Records of Infamy <span style="font-size:.75rem;font-weight:500;opacity:.6">— presented with affection</span></div><div class="grave-grid">
       ${gc('📉', 'Biggest Fall from Peak', bf?.p.name, bf?.fall > 0 ? `-${bf.fall} ELO` : '—', bf?.fall > 0 ? `Peak was ${Math.max(sc.pkS[bf.p.id]?.elo || 1000, sc.pkD[bf.p.id]?.elo || 1000)}` : 'Holding strong')}
       ${gc('💸', 'Worst Month Ever', wm?.worst.val > 0 ? wm.p.name : '—', wm?.worst.val > 0 ? `-${wm.worst.val} ELO` : '—', wm?.worst.mo || '')}
@@ -2297,8 +2735,7 @@
   };
 
   function getRank(pid, type) {
-    const ek = type === 'doubles' ? 'elo_d' : 'elo_s';
-    const sorted = [...S.data.players].sort((a, b) => (b[ek] ?? 1000) - (a[ek] ?? 1000));
+    const sorted = [...S.data.players].sort((a, b) => getPElo(b, type) - getPElo(a, type));
     return { rank: sorted.findIndex((p) => p.id === pid) + 1, total: sorted.length };
   }
 
@@ -2351,18 +2788,20 @@
 
   function computeAchievements(pid, sc) {
     const p = getP(pid); if (!p) return [];
+    const stats = getPlayerStats(p);
+    const doubles = ELO.getTypeStats(p, 'doubles', S.activeSport);
     const cons = calcConsistency(pid);
     return [
-      { ico: '🎯', name: 'First Blood', desc: 'Win your first match', unlocked: (p.wins || 0) > 0 },
+      { ico: '🎯', name: 'First Blood', desc: 'Win your first match', unlocked: stats.wins > 0 },
       { ico: '💀', name: '7-0 Specialist', desc: 'Win a game 7-0', unlocked: (sc.nilW[pid] || 0) > 0 },
       { ico: '🔥', name: 'On Fire', desc: '3+ win streak', unlocked: (sc.lsS[pid]?.len || 0) >= 3 || (sc.lsD[pid]?.len || 0) >= 3 },
       { ico: '🏆', name: 'Century Club', desc: 'Reach 1100+ ELO', unlocked: Math.max(sc.pkS[pid]?.elo || 1000, sc.pkD[pid]?.elo || 1000) >= 1100 },
       { ico: '🐶', name: 'Giant Killer', desc: 'Win with ELO gap ≥100', unlocked: (sc.upS[pid]?.gap || 0) >= 100 || (sc.upD[pid]?.gap || 0) >= 100 },
       { ico: '⚡', name: 'Sweep Master', desc: 'Win a BO3/BO5 sweep', unlocked: (sc.bo3W[pid] || 0) + (sc.bo5W[pid] || 0) > 0 },
-      { ico: '🎾', name: 'Doubles Debut', desc: 'Play a doubles match', unlocked: (p.mp_d || 0) > 0 },
+      { ico: '🎾', name: 'Doubles Debut', desc: 'Play a doubles match', unlocked: doubles.played > 0 },
       { ico: '👑', name: 'Crowned', desc: 'Reach #1 ranking', unlocked: sc.thS.some((r) => r.pid === pid) || sc.thD.some((r) => r.pid === pid) },
       { ico: '🏅', name: 'Champion', desc: 'Win a tournament', unlocked: (p.tournament_wins || 0) > 0 },
-      { ico: '📅', name: 'Veteran', desc: 'Play 20+ matches', unlocked: (p.matches_played || 0) >= 20 },
+      { ico: '📅', name: 'Veteran', desc: 'Play 20+ matches', unlocked: stats.matches_played >= 20 },
       { ico: '🎯', name: 'Sharpshooter', desc: 'Consistency 80+', unlocked: (cons.score || 0) >= 80 },
       { ico: '💪', name: 'Marathon', desc: 'Play a Best-of-5', unlocked: confirmedMatches().some((m) => m.format === 'bo5' && [...m.team_a, ...m.team_b].includes(pid)) },
     ];
@@ -2421,9 +2860,10 @@
     if (!p) { wrap.innerHTML = '<div class="empty"><div class="empty-ico">👤</div><p class="empty-txt">Player not found.</p></div>'; return; }
     const sc = SC();
     const rS = getRank(pid, 'singles'), rD = getRank(pid, 'doubles');
-    const eloS = p.elo_s ?? 1000, eloD = p.elo_d ?? 1000;
+    const eloS = getPElo(p, 'singles'), eloD = getPElo(p, 'doubles');
+    const playerStats = getPlayerStats(p);
     const peak = Math.max(sc.pkS[pid]?.elo || 1000, sc.pkD[pid]?.elo || 1000);
-    const wr = p.matches_played > 0 ? Math.round((p.wins / p.matches_played) * 100) : 0;
+    const wr = playerStats.matches_played > 0 ? Math.round((playerStats.wins / playerStats.matches_played) * 100) : 0;
     const initial = (p.name || '?').trim().charAt(0).toUpperCase();
     const pill = (lbl, val, col) => `<div class="profile-pill"><div class="profile-pill-v" style="${col ? `color:${col}` : ''}">${val}</div><div class="profile-pill-l">${lbl}</div></div>`;
 
@@ -2432,12 +2872,12 @@
         <div class="profile-avatar">${esc(initial)}</div>
         <div style="flex:1;min-width:200px">
           <div class="profile-name">${esc(p.name)}</div>
-          <div class="profile-rank">Singles #${rS.rank}/${rS.total} &nbsp;·&nbsp; Doubles #${rD.rank}/${rD.total}</div>
+          <div class="profile-rank">${esc(SquashSports.getProfile(S.data.settings, S.activeSport).name)} — Singles #${rS.rank}/${rS.total} &nbsp;·&nbsp; Doubles #${rD.rank}/${rD.total}</div>
           <div class="profile-pills">
             ${pill('Singles ELO', eloS, 'var(--court-mid)')}
             ${pill('Doubles ELO', eloD, 'var(--blue)')}
             ${pill('Peak ELO', peak, 'var(--gold)')}
-            ${pill('Matches', p.matches_played || 0)}
+            ${pill('Matches', playerStats.matches_played)}
             ${pill('Win Rate', wr + '%', wr >= 60 ? '#16a34a' : wr >= 40 ? 'var(--warn)' : 'var(--danger)')}
             ${pill('Titles', p.tournament_wins || 0, 'var(--gold)')}
           </div>
@@ -2505,7 +2945,9 @@
               const tA = m.team_a.map((id) => getP(id)?.name || '?').join(' & '), tB = m.team_b.map((id) => getP(id)?.name || '?').join(' & ');
               const winner = m.winner === 'a' ? tA : tB;
               const tBadge = m.type === 'doubles' ? '<span class="badge b-dbl">D</span>' : '<span class="badge b-sgl">S</span>';
-              const gS = (m.games || []).length ? m.games.map((g) => `${g.a}-${g.b}`).join(', ') : `${m.score_a}-${m.score_b} sets`;
+              const gS = (m.games || []).length
+                ? m.games.map((g) => `${g.a}-${g.b}${Number.isInteger(g.tiebreak_a) ? ` (${g.tiebreak_a}-${g.tiebreak_b} TB)` : ''}`).join(', ')
+                : `${m.score_a}-${m.score_b} sets`;
               const elo = Object.entries(m.elo_changes || {}).map(([pid, ch]) => `${esc(getP(pid)?.name || '?')}: <span class="${ch > 0 ? 'elo-pos' : 'elo-neg'}">${ch > 0 ? '+' : ''}${ch}</span>`).join(' · ');
               return `<tr><td>${tBadge}</td><td><strong>🏆 ${esc(winner)}</strong><br><span style="color:var(--text-3);font-size:.7rem">${esc(tA)} vs ${esc(tB)}</span></td><td style="font-family:var(--mono);font-size:.76rem">${gS}</td><td style="font-size:.74rem">${elo}</td></tr>`;
             })
@@ -2559,7 +3001,7 @@
 
   async function createTournament(name, type, format, participants) {
     const losses = {}; for (const pt of participants) losses[pt.id] = 0;
-    const t = { id: genTId(), name, type, format, date_created: new Date().toISOString().slice(0, 10), status: 'active', participants, losses, rounds: [], champion: null, runnerUp: null };
+    const t = { id: genTId(), name, sport_id: S.activeSport, type, format, date_created: new Date().toISOString().slice(0, 10), status: 'active', participants, losses, rounds: [], champion: null, runnerUp: null };
     generateNextRound(t);
     S.data.tournaments.push(t);
     persistLocal();
@@ -2575,7 +3017,7 @@
     const team_a = t.participants.find((p) => p.id === m.p1).players;
     const team_b = t.participants.find((p) => p.id === m.p2).players;
     const date = new Date().toISOString().slice(0, 10);
-    const match = await recordMatch({ date, type: t.type, format: t.format, team_a, team_b, games, score_a, score_b, status: 'confirmed', tournament_id: t.id, tournament_round: roundNum });
+    const match = await recordMatch({ date, sport_id: t.sport_id || 'squash', type: t.type, format: t.format, team_a, team_b, games, score_a, score_b, status: 'confirmed', tournament_id: t.id, tournament_round: roundNum });
     m.matchRef = match.id;
 
     const winA = match.winner === 'a';
@@ -2599,46 +3041,71 @@
 
   function renderTournamentList() {
     const list = document.getElementById('tourList'), empty = document.getElementById('emptyTours');
-    const ts = [...(S.data.tournaments || [])].sort((a, b) => b.date_created.localeCompare(a.date_created));
+    const ts = [...(S.data.tournaments || [])]
+      .filter((t) => (t.sport_id || 'squash') === S.activeSport)
+      .sort((a, b) => b.date_created.localeCompare(a.date_created));
     if (!ts.length) { list.innerHTML = ''; empty.style.display = 'block'; return; }
     empty.style.display = 'none';
     list.innerHTML = ts
       .map((t) => {
         const statusBadge = t.status === 'completed' ? `<span class="badge b-bo3">🏆 ${tParticipantDisplay(t, t.champion, false)}</span>` : `<span class="badge b-s1">Active — Round ${t.rounds.length}</span>`;
-        return `<div class="tour-list-card" onclick="window._openTournament('${t.id}')"><div><div class="tour-list-name">${esc(t.name)}</div><div class="tour-list-meta">${t.type === 'doubles' ? '🎾 Doubles' : '🏸 Singles'} · ${t.format.toUpperCase()} · ${t.participants.length} ${t.type === 'doubles' ? 'teams' : 'players'} · Started ${t.date_created}</div></div>${statusBadge}</div>`;
+        const sportName = SquashSports.getProfile(S.data.settings, t.sport_id || 'squash').name;
+        return `<div class="tour-list-card" onclick="window._openTournament('${t.id}')"><div><div class="tour-list-name">${esc(t.name)}</div><div class="tour-list-meta">${esc(sportName)} · ${t.type === 'doubles' ? '🎾 Doubles' : '🏸 Singles'} · ${t.format.toUpperCase()} · ${t.participants.length} ${t.type === 'doubles' ? 'teams' : 'players'} · Started ${t.date_created}</div></div>${statusBadge}</div>`;
       })
       .join('');
   }
 
   function renderTMatchesGroup(t, roundNum, matches) {
     if (!matches.length) return '';
+    const profile = SquashSports.getProfile(S.data.settings, t.sport_id || 'squash');
     return matches
       .map((m) => {
         if (m.bye) return `<div class="tmatch"><div class="tmatch-bye">🎫 ${tParticipantDisplay(t, m.p1, false)} — bye, advances</div></div>`;
         if (m.winner) {
           const wName = tParticipantDisplay(t, m.winner, false), lName = tParticipantDisplay(t, m.loser, false);
           const md = S.data.matches.find((x) => x.id === m.matchRef);
-          const scoreStr = md ? `${md.score_a}–${md.score_b}` : '';
+          const scoreStr = md ? (md.games || []).map((g) => `${g.a}-${g.b}${Number.isInteger(g.tiebreak_a) ? ` (${g.tiebreak_a}-${g.tiebreak_b} TB)` : ''}`).join(', ') || `${md.score_a}–${md.score_b}` : '';
           return `<div class="tmatch ${m.isGrandFinal ? 'tmatch-gf' : ''}"><div class="tmatch-vs"><span class="tname twinner">🏆 ${wName}</span><span style="font-family:var(--mono);font-size:.78rem;color:var(--text-3)">${scoreStr}</span></div><div class="tmatch-vs"><span class="tname tloser">${lName}</span></div></div>`;
         }
         const p1n = tParticipantDisplay(t, m.p1, false), p2n = tParticipantDisplay(t, m.p2, false);
         const maxG = t.format === 'bo5' ? 5 : t.format === 'bo3' ? 3 : 1;
         let inputs = '';
-        for (let i = 1; i <= maxG; i++) inputs += `<div class="tgbox"><span style="font-size:.68rem;color:var(--text-3)">G${i}</span><input type="number" min="0" id="tg_${m.id}_${i}_a" placeholder="A"/><span style="color:var(--text-3)">–</span><input type="number" min="0" id="tg_${m.id}_${i}_b" placeholder="B"/></div>`;
+        for (let i = 1; i <= maxG; i++) {
+          const label = profile.scoring.kind === 'sets' ? 'Set' : 'Game';
+          inputs += `<div class="tgbox"><span style="font-size:.68rem;color:var(--text-3)">${label} ${i}</span><input type="number" min="0" id="tg_${m.id}_${i}_a" placeholder="A" ${profile.scoring.kind === 'sets' ? `oninput="window._tSetScore('${m.id}',${i},'${t.sport_id || 'squash'}')"` : ''}/><span style="color:var(--text-3)">–</span><input type="number" min="0" id="tg_${m.id}_${i}_b" placeholder="B" ${profile.scoring.kind === 'sets' ? `oninput="window._tSetScore('${m.id}',${i},'${t.sport_id || 'squash'}')"` : ''}/></div>`;
+          if (profile.scoring.kind === 'sets') {
+            inputs += `<div id="tg_${m.id}_tbWrap${i}" class="tiebreak-fields" style="display:none"><span>Tiebreak</span><input type="number" min="0" id="tg_${m.id}_tb${i}_a" placeholder="A"/><span>–</span><input type="number" min="0" id="tg_${m.id}_tb${i}_b" placeholder="B"/></div>`;
+          }
+        }
         return `<div class="tmatch ${m.isGrandFinal ? 'tmatch-gf' : ''}"><div class="tmatch-vs"><span class="tname">${p1n}</span><span style="color:var(--text-3);font-size:.7rem;flex:0">vs</span><span class="tname" style="text-align:right">${p2n}</span></div><div class="tmatch-score-form">${inputs}<button class="btn btn-p btn-xs" data-play-match="${m.id}" data-round="${roundNum}">Submit</button></div><div id="tmerr_${m.id}"></div></div>`;
       })
       .join('');
   }
+
+  window._tSetScore = function (matchId, index, sportId) {
+    const a = parseInt(document.getElementById(`tg_${matchId}_${index}_a`)?.value, 10);
+    const b = parseInt(document.getElementById(`tg_${matchId}_${index}_b`)?.value, 10);
+    const wrap = document.getElementById(`tg_${matchId}_tbWrap${index}`);
+    if (!wrap) return;
+    const scoring = SquashSports.getProfile(S.data.settings, sportId).scoring;
+    const show = Math.max(a, b) === scoring.tiebreakAt + 1 && Math.min(a, b) === scoring.tiebreakAt;
+    wrap.style.display = show ? 'flex' : 'none';
+    if (!show) {
+      document.getElementById(`tg_${matchId}_tb${index}_a`).value = '';
+      document.getElementById(`tg_${matchId}_tb${index}_b`).value = '';
+    }
+  };
 
   function renderTournamentDetail(tid) {
     const t = S.data.tournaments.find((x) => x.id === tid);
     const view = document.getElementById('tourDetailView'), listView = document.getElementById('tourListView');
     if (!t) { S.activeTournament = null; listView.style.display = ''; view.style.display = 'none'; renderTournamentList(); return; }
     listView.style.display = 'none'; view.style.display = '';
+    const sportName = SquashSports.getProfile(S.data.settings, t.sport_id || 'squash').name;
 
     let html = `<div class="tour-detail-hdr"><button class="btn btn-ghost btn-sm" id="btnTourBack">← All Tournaments</button>${S.viewMode ? '' : `<button class="btn btn-danger btn-sm" id="btnTourDelete">Delete Tournament</button>`}</div>
       <h3 style="font-weight:900;font-size:1.2rem;margin-bottom:4px">${esc(t.name)}</h3>
-      <p style="font-size:.78rem;color:var(--text-3);margin-bottom:16px">${t.type === 'doubles' ? '🎾 Doubles' : '🏸 Singles'} · ${t.format.toUpperCase()} · ${t.participants.length} ${t.type === 'doubles' ? 'teams' : 'players'} · Started ${t.date_created} · Double Elimination — 2 losses and you're out</p>`;
+      <p style="font-size:.78rem;color:var(--text-3);margin-bottom:16px">${esc(sportName)} · ${t.type === 'doubles' ? '🎾 Doubles' : '🏸 Singles'} · ${t.format.toUpperCase()} · ${t.participants.length} ${t.type === 'doubles' ? 'teams' : 'players'} · Started ${t.date_created} · Double Elimination — 2 losses and you're out</p>`;
 
     if (t.status === 'completed' && t.champion) {
       html += `<div class="tour-champion"><div class="tour-champion-lbl">🏆 Champion</div><div class="tour-champion-name">${tParticipantDisplay(t, t.champion, false)}</div>${t.runnerUp ? `<div style="margin-top:6px;font-size:.85rem;opacity:.75">Runner-up: ${tParticipantDisplay(t, t.runnerUp, false)}</div>` : ''}</div>`;
@@ -2671,17 +3138,52 @@
           const mid = btn.dataset.playMatch, roundNum = parseInt(btn.dataset.round, 10);
           const maxG = t.format === 'bo5' ? 5 : t.format === 'bo3' ? 3 : 1, winT = t.format === 'bo5' ? 3 : t.format === 'bo3' ? 2 : 1;
           const err = document.getElementById('tmerr_' + mid); err.innerHTML = '';
+          const profile = SquashSports.getProfile(S.data.settings, t.sport_id || 'squash');
           const games = [];
+          let sa = 0, sb = 0;
           for (let i = 1; i <= maxG; i++) {
-            const av = parseInt(document.getElementById(`tg_${mid}_${i}_a`)?.value), bv = parseInt(document.getElementById(`tg_${mid}_${i}_b`)?.value);
-            if (isNaN(av) || isNaN(bv)) { if (i <= winT) { err.innerHTML = `<p style="color:var(--danger);font-size:.74rem;margin-top:4px">Fill at least ${winT} game score${winT > 1 ? 's' : ''}.</p>`; return; } break; }
-            if (av < 0 || bv < 0) { err.innerHTML = '<p style="color:var(--danger);font-size:.74rem;margin-top:4px">No negative scores.</p>'; return; }
-            if (av === bv) { err.innerHTML = '<p style="color:var(--danger);font-size:.74rem;margin-top:4px">Scores cannot tie.</p>'; return; }
-            if (Math.max(av, bv) < 7) { err.innerHTML = '<p style="color:var(--danger);font-size:.74rem;margin-top:4px">Winner needs ≥7 points.</p>'; return; }
-            games.push({ a: av, b: bv });
+            const av = parseInt(document.getElementById(`tg_${mid}_${i}_a`)?.value, 10);
+            const bv = parseInt(document.getElementById(`tg_${mid}_${i}_b`)?.value, 10);
+            if (Number.isNaN(av) || Number.isNaN(bv)) {
+              if (i <= winT) { err.innerHTML = `<p style="color:var(--danger);font-size:.74rem;margin-top:4px">Fill at least ${winT} ${profile.scoring.kind === 'sets' ? 'set' : 'game'} score${winT > 1 ? 's' : ''}.</p>`; return; }
+              break;
+            }
+            if (profile.scoring.kind === 'sets') {
+              const tieBreakA = parseInt(document.getElementById(`tg_${mid}_tb${i}_a`)?.value, 10);
+              const tieBreakB = parseInt(document.getElementById(`tg_${mid}_tb${i}_b`)?.value, 10);
+              const setWinner = SquashSports.setWinner(av, bv, tieBreakA, tieBreakB, profile.scoring);
+              if (!setWinner) {
+                err.innerHTML = `<p style="color:var(--danger);font-size:.74rem;margin-top:4px">Set ${i} needs a valid ${profile.scoring.gamesToWin}-game score; for ${profile.scoring.tiebreakAt + 1}–${profile.scoring.tiebreakAt}, enter a valid tiebreak score.</p>`;
+                return;
+              }
+              const set = { a: av, b: bv };
+              if (Math.max(av, bv) === profile.scoring.tiebreakAt + 1 && Math.min(av, bv) === profile.scoring.tiebreakAt) {
+                set.tiebreak_a = tieBreakA;
+                set.tiebreak_b = tieBreakB;
+              }
+              games.push(set);
+              if (setWinner === 'a') sa++;
+              else sb++;
+            } else {
+              if (!SquashSports.isWinningRallyGame(av, bv, profile.scoring)) {
+                err.innerHTML = `<p style="color:var(--danger);font-size:.74rem;margin-top:4px">Game ${i} must reach ${profile.scoring.pointsToWin} and be won by ${profile.scoring.winBy}${profile.scoring.cap ? ` (maximum ${profile.scoring.cap})` : ''}.</p>`;
+                return;
+              }
+              games.push({ a: av, b: bv });
+              if (av > bv) sa++;
+              else sb++;
+            }
+            if (sa === winT || sb === winT) {
+              const hasExtraScores = Array.from({ length: maxG - i }, (_, index) => index + i + 1)
+                .some((setIndex) => document.getElementById(`tg_${mid}_${setIndex}_a`)?.value || document.getElementById(`tg_${mid}_${setIndex}_b`)?.value);
+              if (hasExtraScores) {
+                err.innerHTML = '<p style="color:var(--danger);font-size:.74rem;margin-top:4px">Scores cannot include games after the match is decided.</p>';
+                return;
+              }
+              break;
+            }
           }
-          let sa = 0, sb = 0; for (const g of games) { if (g.a > g.b) sa++; else sb++; }
-          if (sa !== winT && sb !== winT) { err.innerHTML = `<p style="color:var(--danger);font-size:.74rem;margin-top:4px">Winner must reach ${winT} game win${winT > 1 ? 's' : ''}. Current: ${sa}–${sb}.</p>`; return; }
+          if (sa !== winT && sb !== winT) { err.innerHTML = `<p style="color:var(--danger);font-size:.74rem;margin-top:4px">Winner must reach ${winT} ${profile.scoring.kind === 'sets' ? 'sets' : 'games'}. Current: ${sa}–${sb}.</p>`; return; }
           await playTournamentMatch(t.id, roundNum, mid, games, sa, sb);
           refreshAll();
           renderTournamentDetail(t.id);

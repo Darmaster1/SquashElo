@@ -1,4 +1,4 @@
-// Squash ELO — Zero-Cost WhatsApp Sharing (wa.me + Web Share API)
+// Racket ELO — Zero-Cost WhatsApp Sharing (wa.me + Web Share API)
 (function (global) {
   'use strict';
 
@@ -31,7 +31,7 @@
     const link = customUrl || baseGroupUrl(slug, mode === 'view' ? 'view' : '');
     const roleLabel = mode === 'view' ? 'View-Only Leaderboard' : 'Join & Log Matches';
     const text =
-      `🏸 *${groupName}* — Squash ELO (${roleLabel})\n` +
+      `🏸 *${groupName}* — Racket ELO (${roleLabel})\n` +
       `Open the live ladder & stats:\n${link}`;
     return shareTextOrWhatsApp(text, link);
   }
@@ -41,8 +41,9 @@
     const tA = match.team_a.map(getName).join(' & ');
     const tB = match.team_b.map(getName).join(' & ');
     const winner = match.winner === 'a' ? tA : tB;
+    const sportName = (match.sport_id || 'squash').split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
     const scores = (match.games || []).length
-      ? match.games.map((g) => `${g.a}-${g.b}`).join(', ')
+      ? match.games.map((g) => `${g.a}-${g.b}${Number.isInteger(g.tiebreak_a) ? ` (${g.tiebreak_a}-${g.tiebreak_b} TB)` : ''}`).join(', ')
       : `${match.score_a}-${match.score_b} sets`;
 
     const eloLines = Object.entries(match.elo_changes || {})
@@ -55,8 +56,8 @@
       : baseGroupUrl(slug);
 
     const header = isPending
-      ? `⏳ *Match Logged (Needs Confirmation)* — ${groupName}`
-      : `🏆 *Match Result* — ${groupName}`;
+      ? `⏳ *${sportName} Match Logged (Needs Confirmation)* — ${groupName}`
+      : `🏆 *${sportName} Match Result* — ${groupName}`;
 
     const footer = isPending
       ? `\nTap to confirm this score:\n${link}`
@@ -72,18 +73,19 @@
     return shareTextOrWhatsApp(text, link);
   }
 
-  function shareLeaderboard(slug, groupName, players, type = 'singles') {
+  function shareLeaderboard(slug, groupName, players, type = 'singles', sportId = 'squash', sportName = 'Racket Sport') {
     const ek = type === 'doubles' ? 'elo_d' : 'elo_s';
-    const sorted = [...players].sort((a, b) => (b[ek] ?? 1000) - (a[ek] ?? 1000));
+    const getElo = (player) => player.sport_ratings?.[sportId]?.[type]?.elo ?? (sportId === 'squash' ? player[ek] : undefined) ?? 1000;
+    const sorted = [...players].sort((a, b) => getElo(b) - getElo(a));
     const medals = ['🥇', '🥈', '🥉'];
     const lines = sorted.slice(0, 10).map((p, i) => {
       const prefix = medals[i] || `${i + 1}.`;
-      return `${prefix} ${p.name} — *${p[ek] ?? 1000}*`;
+      return `${prefix} ${p.name} — *${getElo(p)}*`;
     });
     const link = baseGroupUrl(slug);
     const title = type === 'doubles' ? 'Doubles' : 'Singles';
     const text =
-      `🏆 *${groupName} — ${title} ELO Standings*\n\n` +
+      `🏆 *${groupName} — ${sportName} ${title} ELO Standings*\n\n` +
       lines.join('\n') +
       `\n\nFull stats & H2H:\n${link}`;
     return shareTextOrWhatsApp(text, link);

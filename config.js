@@ -1,4 +1,4 @@
-// Squash ELO — Free-Tier Configuration
+// Racket ELO — Free-Tier Configuration
 // ---------------------------------------------------------------------------
 // 1. Leave SUPABASE_URL / SUPABASE_ANON_KEY empty to run in Local Mode
 //    (everything still works offline in localStorage + compressed links).
@@ -9,8 +9,8 @@
 //    ONLY in Supabase Edge Function secrets, NEVER in this file.
 // ---------------------------------------------------------------------------
 window.SQUASH_CONFIG = {
-  SUPABASE_URL: 'https://izunivzthbvpbqiumxym.supabase.co',
-  SUPABASE_ANON_KEY: 'sb_publishable_wi_7C9C9adJlJTIxzcHWZA_TlCaO2Q6',
+  SUPABASE_URL: 'https://xoezbjymubqhmklvvjpk.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_ZKBZxjEmbuI3nSFaicYvOg_GxdmqvY1',
   RAZORPAY_KEY_ID: '',
   DEFAULT_CURRENCY: 'INR',
   PROVISIONAL_MATCHES: 5,
