@@ -106,6 +106,10 @@
   </div>
 
   <div class="pgrid" id="playerGrid"></div>
+  <div class="info confidence-legend" id="confidenceLegend" style="display:none">
+    <strong>Rating confidence:</strong> Provisional = fewer than 5 matches; Building = 5–19 matches; Established = 20 or more matches.
+    This is based on the selected sport and Singles/Doubles rating.
+  </div>
   <div class="empty" id="emptyPlayers" style="display:none"><div class="empty-ico">🏸</div><p class="empty-txt">No players yet. Add your first player above.</p></div>
   <div id="clubInsights"></div>
 
@@ -352,6 +356,8 @@
 </section>
 
 </main>
+
+<div class="touch-help-toast" id="touchHelpToast" role="status" aria-live="polite"></div>
 
 <!-- Transparent Modal (ELO Breakdown / Group Settings / Razorpay Fees) -->
 <div class="modal-backdrop" id="appModal">

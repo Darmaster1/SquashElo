@@ -368,7 +368,8 @@
     const label = confidenceLabel(player, type, sportId);
     const cls = label === 'Provisional' ? 'provisional' : label === 'Established' ? 'established' : '';
     const played = ELO.getTypeStats(player, type, sportId).played;
-    return `<span class="rating-confidence ${cls}" title="${played} confirmed ${type} matches in this sport">${label}</span>`;
+    const meaning = label === 'Provisional' ? 'fewer than 5 matches' : label === 'Building' ? '5–19 matches' : '20 or more matches';
+    return `<span class="rating-confidence ${cls}" title="${label}: ${meaning}; based on ${played} ${type} matches in this sport">${label}</span>`;
   };
   const calcStreak = (pid, type = null) => ELO.calcStreakFromMatches(S.data.matches, pid, type, S.activeSport);
   const activeMatches = () => S.data.matches.filter((m) => (m.sport_id || 'squash') === S.activeSport);
@@ -1047,6 +1048,8 @@
     renderClubInsights();
     renderPendingBanners();
     const grid = document.getElementById('playerGrid'), empty = document.getElementById('emptyPlayers');
+    const confidenceLegend = document.getElementById('confidenceLegend');
+    confidenceLegend.style.display = S.data.players.length ? '' : 'none';
     if (!S.data.players.length) { grid.innerHTML = ''; empty.style.display = 'block'; return; }
     empty.style.display = 'none';
     grid.innerHTML = S.data.players
@@ -4096,6 +4099,20 @@
   });
   document.querySelectorAll('.pill[data-ls]').forEach((btn) => {
     btn.addEventListener('click', () => { activeLegendsSec = btn.dataset.ls; renderLegendsPage(); });
+  });
+
+  let touchHelpTimeout;
+  document.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'touch' || !(event.target instanceof Element)) return;
+    const helpTarget = event.target.closest('[title]');
+    const description = helpTarget?.getAttribute('title')?.trim();
+    if (!description) return;
+
+    const helpToast = document.getElementById('touchHelpToast');
+    helpToast.textContent = description;
+    helpToast.classList.add('visible');
+    clearTimeout(touchHelpTimeout);
+    touchHelpTimeout = setTimeout(() => helpToast.classList.remove('visible'), 4000);
   });
 
   init();
