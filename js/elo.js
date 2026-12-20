@@ -325,13 +325,53 @@
    * Balanced Doubles Matchup Generator ("Who Plays Whom Next?")
    * Given 4+ selected players, finds the fairest 2v2 court pairings using Doubles ELO.
    */
-  function generateBalancedDoubles(players, selectedIds, sportId = 'squash') {
-    const pool = selectedIds
+  function generateBalancedDoubles(players, selectedIds, sportId = 'squash', recentMatches = []) {
+    const pool = [...new Set(selectedIds)]
       .map((id) => players.find((p) => p.id === id))
       .filter(Boolean);
     if (pool.length < 4) return [];
 
     const elo = (p) => getPElo(p, 'doubles', sportId);
+    const pairKey = (a, b) => [a, b].sort().join('|');
+    const teammateCounts = new Map();
+    const opponentCounts = new Map();
+    const recent = recentMatches
+      .filter((match) =>
+        match.type === 'doubles' &&
+        (match.status || 'confirmed') === 'confirmed' &&
+        defaultSport(match.sport_id) === defaultSport(sportId)
+      )
+      .slice(-12);
+    for (const match of recent) {
+      for (const team of [match.team_a || [], match.team_b || []]) {
+        if (team.length === 2) {
+          const key = pairKey(team[0], team[1]);
+          teammateCounts.set(key, (teammateCounts.get(key) || 0) + 1);
+        }
+      }
+      for (const a of match.team_a || []) {
+        for (const b of match.team_b || []) {
+          const key = pairKey(a, b);
+          opponentCounts.set(key, (opponentCounts.get(key) || 0) + 1);
+        }
+      }
+    }
+
+    const repeatStats = (teamA, teamB) => {
+      const teammateRepeats =
+        (teammateCounts.get(pairKey(teamA[0].id, teamA[1].id)) || 0) +
+        (teammateCounts.get(pairKey(teamB[0].id, teamB[1].id)) || 0);
+      let opponentRepeats = 0;
+      for (const a of teamA) {
+        for (const b of teamB) opponentRepeats += opponentCounts.get(pairKey(a.id, b.id)) || 0;
+      }
+      return {
+        teammateRepeats,
+        opponentRepeats,
+        pairRepeats: teammateRepeats + opponentRepeats,
+        repeatPenalty: Math.min(25, teammateRepeats * 18 + opponentRepeats * 5),
+      };
+    };
 
     // For exactly 4 players, return all 3 distinct 2v2 splits ranked by fairness
     if (pool.length === 4) {
@@ -347,6 +387,7 @@
           const avgB = (elo(cItem.teamB[0]) + elo(cItem.teamB[1])) / 2;
           const diff = Math.abs(avgA - avgB);
           const winProbA = Math.round(expected(avgA, avgB) * 100);
+          const repeats = repeatStats(cItem.teamA, cItem.teamB);
           return {
             courts: [
               {
@@ -358,32 +399,39 @@
                 diff: Math.round(diff),
                 winProbA,
                 winProbB: 100 - winProbA,
+                ...repeats,
               },
             ],
             sittingOut: [],
             totalDiff: Math.round(diff),
+            ...repeats,
+            fairnessScore: Math.round(diff) + repeats.repeatPenalty,
           };
         })
-        .sort((x, y) => x.totalDiff - y.totalDiff);
+        .sort((x, y) => x.fairnessScore - y.fairnessScore || x.totalDiff - y.totalDiff);
     }
 
-    // For 5+ players: generate balanced 4-player courts (greedy + pairwise swap optimization)
-    const sorted = [...pool].sort((a, b) => elo(b) - elo(a));
-    const numCourts = Math.floor(sorted.length / 4);
+    // For 5+ players, use queue priority to rotate the players resting between rounds.
+    const numCourts = Math.floor(pool.length / 4);
     const activeCount = numCourts * 4;
 
-    // Try up to 4 different sitting-out rotations (or single if divisible by 4)
+    // Keep the waitlist order for rotation, then ELO-seed players onto courts.
     const suggestions = [];
-    const rotations = activeCount === sorted.length ? 1 : Math.min(4, sorted.length);
+    const rotations = activeCount === pool.length ? 1 : Math.min(8, pool.length);
 
     for (let rot = 0; rot < rotations; rot++) {
-      const rotated = [...sorted.slice(rot), ...sorted.slice(0, rot)];
-      const active = rotated.slice(0, activeCount);
+      const rotated = [...pool.slice(rot), ...pool.slice(0, rot)];
+      const activeByQueue = rotated.slice(0, activeCount);
       const sittingOut = rotated.slice(activeCount);
+      const active = [...activeByQueue].sort((a, b) => elo(b) - elo(a));
+      const waitPenalty = sittingOut.reduce((sum, player) => sum + pool.length - pool.indexOf(player), 0);
 
       // Snake-seed into 4-player court buckets, then pick best 2v2 split per court
       const courts = [];
       let totalDiff = 0;
+      let teammateRepeats = 0;
+      let opponentRepeats = 0;
+      let repeatPenalty = 0;
       for (let c = 0; c < numCourts; c++) {
         const four = [
           active[c],
@@ -391,16 +439,33 @@
           active[numCourts * 2 + c],
           active[numCourts * 4 - 1 - c],
         ];
-        const splits = generateBalancedDoubles(players, four.map((p) => p.id), sportId);
+        const splits = generateBalancedDoubles(players, four.map((p) => p.id), sportId, recent);
         const best = splits[0].courts[0];
         best.court = c + 1;
         courts.push(best);
         totalDiff += best.diff;
+        teammateRepeats += best.teammateRepeats || 0;
+        opponentRepeats += best.opponentRepeats || 0;
+        repeatPenalty += best.repeatPenalty || 0;
       }
-      suggestions.push({ courts, sittingOut, totalDiff });
+      suggestions.push({
+        courts,
+        sittingOut,
+        totalDiff,
+        teammateRepeats,
+        opponentRepeats,
+        pairRepeats: teammateRepeats + opponentRepeats,
+        repeatPenalty,
+        waitPenalty,
+        fairnessScore: totalDiff + repeatPenalty,
+      });
     }
 
-    return suggestions.sort((a, b) => a.totalDiff - b.totalDiff);
+    return suggestions.sort((a, b) =>
+      a.waitPenalty - b.waitPenalty ||
+      a.fairnessScore - b.fairnessScore ||
+      a.totalDiff - b.totalDiff
+    );
   }
 
   global.SquashELO = {

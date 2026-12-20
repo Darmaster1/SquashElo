@@ -61,6 +61,30 @@ body{font-family:var(--sans);background:var(--bg);color:var(--txt);line-height:1
 .grp-row:hover{background:var(--bg);border-color:var(--bdr);}
 .grp-row-name{font-weight:700;font-size:.84rem;}
 .grp-row-meta{font-size:.68rem;color:var(--txt3);margin-top:1px;}
+.supabase-setup{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:10px 12px;border:1px solid var(--bdr-dim);border-radius:var(--r-sm);background:var(--bg);}
+.supabase-setup strong{font-size:.72rem;}
+.supabase-setup p{font-size:.7rem;color:var(--txt2);margin-top:2px;}
+.supabase-setup p.error{color:var(--danger);}
+.mu-waitlist-tools{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;}
+.mu-waitlist-note{font-size:.68rem;color:var(--txt3);margin:5px 0 12px;}
+.mu-waitlist{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px;}
+.mu-wait-item{display:flex;align-items:center;gap:4px;padding:4px 7px;background:var(--mint-dim);border:1px solid #b2e8ce;border-radius:20px;font-size:.7rem;font-weight:700;}
+.mu-wait-item button{border:0;background:transparent;color:var(--txt2);font:inherit;cursor:pointer;padding:0 2px;}
+.rating-confidence{display:inline-flex;align-items:center;margin-left:4px;padding:2px 6px;border-radius:10px;font-size:.58rem;font-weight:800;vertical-align:middle;background:#eef2ff;color:#3730a3;white-space:nowrap;}
+.rating-confidence.provisional{background:#fff7ed;color:#9a3412;}
+.rating-confidence.established{background:#dcfce7;color:#166534;}
+.insight-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:14px 0;}
+.insight-card{padding:12px;border:1px solid var(--bdr);border-radius:var(--r);background:var(--sur);box-shadow:var(--sh-sm);}
+.insight-title{font-size:.68rem;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--txt3);margin-bottom:5px;}
+.insight-value{font-size:.9rem;font-weight:800;color:var(--court);}
+.insight-detail{font-size:.72rem;color:var(--txt2);margin-top:3px;}
+.goal-list{display:grid;gap:9px;}
+.goal-item{padding:10px;border:1px solid var(--bdr-dim);border-radius:var(--r-sm);}
+.goal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;font-size:.78rem;font-weight:700;}
+.goal-track{height:7px;background:var(--bdr-dim);border-radius:5px;overflow:hidden;margin-top:7px;}
+.goal-fill{height:100%;background:var(--court-lt);border-radius:5px;}
+.goal-meta{display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-size:.66rem;color:var(--txt3);}
+.goal-done{color:#15803d;}
 
 /* ── PILL NAV (sub-sections) ── */
 .pill-nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:12px;margin-bottom:14px;scrollbar-width:none;-webkit-overflow-scrolling:touch;}

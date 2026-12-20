@@ -32,6 +32,8 @@ Even before setting up Supabase or Razorpay, opening `index.html` over a local s
    Generated group codes use a 10-character random suffix and grant access to that group. Treat them like invite credentials and share them only with intended participants. View-only mode restricts the interface but is not a separate database permission.
    *(Note: Supabase Free Tier pauses a project after 7 days of zero requests; clicking Restore in the dashboard wakes it up immediately, or active weekly groups keep it awake automatically.)*
 
+   If you already have a database, re-run the schema after updating the app. It adds the `players.goals` JSONB column without changing existing player data. The welcome screen's **Cloud setup** check verifies anonymous sign-in and database access; anonymous sign-ins must remain enabled for group creation.
+
 ---
 
 ## 2. Set Up Razorpay Payments (Free Test Mode / ₹0 Monthly)

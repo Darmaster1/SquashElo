@@ -11,6 +11,8 @@
   let activeLegendsSec = 'hof';
   let quickScoreChoice = null; // { sa, sb } for sub-15s entry
   let selectedMuPlayers = new Set();
+  let muWaitlist = [];
+  let muWaitlistStorageKey = '';
   let lastMuSuggestions = [];
   let deferredPwaPrompt = null;
   let unsubscribeRealtime = null;
@@ -358,6 +360,16 @@
   const genMId = () => 'm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
   const getPElo = (p, type) => ELO.getPElo(p, type, S.activeSport);
   const getPlayerStats = (p) => ELO.getStats(p, S.activeSport);
+  const confidenceLabel = (player, type, sportId = S.activeSport) => {
+    const played = ELO.getTypeStats(player, type, sportId).played;
+    return played < 5 ? 'Provisional' : played < 20 ? 'Building' : 'Established';
+  };
+  const confidenceBadge = (player, type, sportId = S.activeSport) => {
+    const label = confidenceLabel(player, type, sportId);
+    const cls = label === 'Provisional' ? 'provisional' : label === 'Established' ? 'established' : '';
+    const played = ELO.getTypeStats(player, type, sportId).played;
+    return `<span class="rating-confidence ${cls}" title="${played} confirmed ${type} matches in this sport">${label}</span>`;
+  };
   const calcStreak = (pid, type = null) => ELO.calcStreakFromMatches(S.data.matches, pid, type, S.activeSport);
   const activeMatches = () => S.data.matches.filter((m) => (m.sport_id || 'squash') === S.activeSport);
   const confirmedMatches = () => activeMatches().filter((m) => (m.status || 'confirmed') === 'confirmed');
@@ -869,6 +881,18 @@
     const m = S.data.matches.find((x) => x.id === mid);
     if (m) WA.shareMatchResult(S.slug, S.name, m, S.data.players);
   };
+  window._shareMatchCard = async function (mid) {
+    const match = S.data.matches.find((entry) => entry.id === mid);
+    if (!match) return;
+    try {
+      const result = await WA.shareMatchCard(S.name, match, S.data.players);
+      toast(result === 'shared' ? 'Match card shared.' : 'Match card downloaded.');
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+      console.error('Could not create or share match card:', error);
+      toast('⚠️ Could not create match card: ' + error.message);
+    }
+  };
 
   /* ═══════════════════════════════════════
      HOME & PLAY RENDERING
@@ -1020,13 +1044,11 @@
   };
 
   function renderPlayers() {
+    renderClubInsights();
     renderPendingBanners();
     const grid = document.getElementById('playerGrid'), empty = document.getElementById('emptyPlayers');
     if (!S.data.players.length) { grid.innerHTML = ''; empty.style.display = 'block'; return; }
     empty.style.display = 'none';
-    const provOn = S.data.settings?.provisional_enabled !== false;
-    const provN = (window.SQUASH_CONFIG && window.SQUASH_CONFIG.PROVISIONAL_MATCHES) || 5;
-
     grid.innerHTML = S.data.players
       .map((p) => {
         const stats = getPlayerStats(p);
@@ -1041,14 +1063,11 @@
         const delBtn = S.viewMode ? '' : `<button class="pc-del" onclick="event.stopPropagation();window._delPlayer('${p.id}')" title="Remove">×</button>`;
         const eloS = getPElo(p, 'singles'), eloD = getPElo(p, 'doubles');
         const sChange = eloS >= 1000 ? '+' : '', dChange = eloD >= 1000 ? '+' : '';
-        const isProvS = provOn && ELO.isProvisional(p, 'singles', provN, S.activeSport);
-        const provBadge = isProvS ? '<span class="badge b-prov" title="Provisional rating (<5 singles matches)">Prov.</span>' : '';
-
         return `<div class="pc" onclick="window._openProfile('${p.id}')">
-          <div class="pc-hdr"><div class="pc-name">${nameLink(p.id, p.name)} ${provBadge}</div>${delBtn}</div>
+          <div class="pc-hdr"><div class="pc-name">${nameLink(p.id, p.name)}</div>${delBtn}</div>
           <div class="dual-elo">
-            <div class="elo-pill"><div class="elo-pill-v" style="color:var(--court-mid)">${eloS}</div><div class="elo-pill-l">Singles (${sChange}${eloS - 1000})</div></div>
-            <div class="elo-pill"><div class="elo-pill-v" style="color:var(--blue)">${eloD}</div><div class="elo-pill-l">Doubles (${dChange}${eloD - 1000})</div></div>
+            <div class="elo-pill"><div class="elo-pill-v" style="color:var(--court-mid)">${eloS}</div><div class="elo-pill-l">Singles (${sChange}${eloS - 1000}) ${confidenceBadge(p, 'singles')}</div></div>
+            <div class="elo-pill"><div class="elo-pill-v" style="color:var(--blue)">${eloD}</div><div class="elo-pill-l">Doubles (${dChange}${eloD - 1000}) ${confidenceBadge(p, 'doubles')}</div></div>
           </div>
           <div class="pc-stats">
             <div class="pc-stat"><div class="pc-sv">${stats.matches_played}</div><div class="pc-sl">Total</div></div>
@@ -1076,8 +1095,6 @@
     if (!S.data.players.length) { tbody.innerHTML = ''; empty.style.display = 'block'; wrap.style.display = 'none'; return; }
     empty.style.display = 'none'; wrap.style.display = 'block';
 
-    const provOn = S.data.settings?.provisional_enabled !== false;
-    const provN = (window.SQUASH_CONFIG && window.SQUASH_CONFIG.PROVISIONAL_MATCHES) || 5;
     const sorted = [...S.data.players].sort((a, b) => getPElo(b, type) - getPElo(a, type));
     tbody.innerHTML = sorted
       .map((p, i) => {
@@ -1097,10 +1114,10 @@
           if (strD === 1) return 'D:1';
           return '—';
         };
-        const prov = provOn && ELO.isProvisional(p, type, provN, S.activeSport) ? ' <span class="badge b-prov">Prov</span>' : '';
+        const confidence = confidenceBadge(p, type);
         return `<tr>
           <td class="rank-c ${rc}">${r}${medal}</td>
-          <td style="font-weight:700">${nameLink(p.id, p.name)}${prov}</td>
+          <td style="font-weight:700">${nameLink(p.id, p.name)}${confidence}</td>
           <td class="elo-c">${elo}</td>
           <td style="font-family:var(--mono);font-weight:700;color:var(--text-3);font-size:.85rem">${otherElo}</td>
           <td>${mp}</td>
@@ -1110,6 +1127,79 @@
         </tr>`;
       })
       .join('');
+  }
+
+  function renderClubInsights() {
+    const el = document.getElementById('clubInsights');
+    if (!el) return;
+    const matches = confirmedMatches();
+    const players = S.data.players;
+    if (!matches.length) {
+      el.innerHTML = players.length
+        ? '<div class="insight-grid"><div class="insight-card"><div class="insight-title">Club insights</div><div class="insight-value">Ready when you are</div><div class="insight-detail">Record confirmed matches to see activity, rating trends, and close rivalries.</div></div></div>'
+        : '';
+      return;
+    }
+
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 30);
+    const recentCount = matches.filter((m) => new Date(`${m.date}T00:00:00`) >= cutoff).length;
+    const lastFiveByPlayer = new Map(players.map((p) => [p.id, []]));
+    const lastPlayed = new Map();
+    const rivalries = new Map();
+    for (const match of matches) {
+      for (const pid of [...match.team_a, ...match.team_b]) {
+        lastPlayed.set(pid, match.date);
+        const history = lastFiveByPlayer.get(pid);
+        if (history) history.push(match.elo_changes?.[pid] || 0);
+      }
+      for (const a of match.team_a) {
+        for (const b of match.team_b) {
+          const [first, second] = [a, b].sort();
+          const key = `${first}|${second}`;
+          const record = rivalries.get(key) || { a: first, b: second, wins: 0, losses: 0 };
+          const firstWon = match.winner === (match.team_a.includes(first) ? 'a' : 'b');
+          if (firstWon) record.wins++;
+          else record.losses++;
+          rivalries.set(key, record);
+        }
+      }
+    }
+    const movers = players
+      .map((p) => {
+        const changes = lastFiveByPlayer.get(p.id) || [];
+        const recent = changes.slice(-5);
+        return { player: p, count: recent.length, change: recent.reduce((sum, value) => sum + value, 0) };
+      })
+      .filter((entry) => entry.count >= 2)
+      .sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+    const rivalry = [...rivalries.values()]
+      .filter((pair) => pair.wins + pair.losses >= 3)
+      .sort((a, b) => Math.abs(a.wins - a.losses) - Math.abs(b.wins - b.losses) || b.wins + b.losses - a.wins - a.losses)[0];
+    const now = new Date();
+    const inactive = players
+      .map((p) => ({ player: p, date: lastPlayed.get(p.id) }))
+      .filter((entry) => entry.date)
+      .map((entry) => ({ ...entry, days: Math.floor((now - new Date(`${entry.date}T00:00:00`)) / 86400000) }))
+      .filter((entry) => entry.days >= 14)
+      .sort((a, b) => b.days - a.days)
+      .slice(0, 2);
+
+    const moveCard = movers.length
+      ? `<div class="insight-card"><div class="insight-title">Recent rating movement</div><div class="insight-value">${nameLink(movers[0].player.id, movers[0].player.name)} ${movers[0].change > 0 ? '+' : ''}${movers[0].change} ELO</div><div class="insight-detail">Across their last ${movers[0].count} ${S.activeSport} matches. A useful player to check in with.</div></div>`
+      : '<div class="insight-card"><div class="insight-title">Rating movement</div><div class="insight-value">Building a trend</div><div class="insight-detail">More confirmed matches will reveal recent form.</div></div>';
+    const rivalryCard = rivalry
+      ? `<div class="insight-card"><div class="insight-title">Closest rivalry</div><div class="insight-value">${nameLink(rivalry.a, getP(rivalry.a)?.name)} vs ${nameLink(rivalry.b, getP(rivalry.b)?.name)}</div><div class="insight-detail">${rivalry.wins}–${rivalry.losses} in ${rivalry.wins + rivalry.losses} meetings. Consider scheduling a rematch.</div></div>`
+      : '<div class="insight-card"><div class="insight-title">Rivalries</div><div class="insight-value">No close rivalry yet</div><div class="insight-detail">Three meetings are needed before a rivalry appears here.</div></div>';
+    const idleText = inactive.length
+      ? inactive.map((entry) => `${nameLink(entry.player.id, entry.player.name)} (${entry.days}d)`).join(' · ')
+      : 'Everyone with match history played within the last two weeks.';
+
+    el.innerHTML = `<div class="insight-grid">
+      <div class="insight-card"><div class="insight-title">Club activity · 30 days</div><div class="insight-value">${recentCount} match${recentCount === 1 ? '' : 'es'}</div><div class="insight-detail">${recentCount ? 'Keep the momentum going—invite players who have been away.' : 'No matches this month yet. Set up a session to restart the ladder.'}</div></div>
+      ${moveCard}${rivalryCard}
+      <div class="insight-card"><div class="insight-title">Players to invite back</div><div class="insight-value">${inactive.length ? idleText : 'No one is overdue'}</div><div class="insight-detail">${inactive.length ? 'No confirmed match in 14+ days.' : 'Players with match history are active.'}</div></div>
+    </div>`;
   }
 
   function renderHistory() {
@@ -1166,11 +1256,12 @@
         if (pdb > 0) tags.push(`<span class="badge b-pd">📊+${pdb}</span>`);
 
         const acts = S.viewMode
-          ? ''
+          ? `<div class="row match-actions" style="gap:4px;flex-wrap:nowrap;"><button class="btn btn-ghost btn-xs" onclick="window._shareMatchCard('${m.id}')" title="Share or download a match recap image">Card</button></div>`
           : `<div class="row match-actions" style="gap:4px;flex-wrap:nowrap;">
               <button class="btn btn-ghost btn-xs" onclick="window._showMatchBreakdown('${m.id}')" title="Show ELO calculation for every player">Calc</button>
               ${m.tournament_id ? '' : `<button class="btn btn-o btn-xs" onclick="window._editMatch('${m.id}')" title="Edit match and recalculate later ratings">Edit</button>`}
               ${m.status === 'pending' ? `<button class="btn btn-p btn-xs" onclick="window._confirmMatch('${m.id}')">✓</button>` : ''}
+              <button class="btn btn-ghost btn-xs" onclick="window._shareMatchCard('${m.id}')" title="Share or download a match recap image">Card</button>
               <button class="btn btn-wa btn-xs" onclick="window._waShareMatch('${m.id}')" title="Share on WhatsApp">💬</button>
               <button class="btn btn-danger btn-xs" onclick="window._delMatch('${m.id}')">Del</button>
             </div>`;
@@ -1182,10 +1273,77 @@
   /* ═══════════════════════════════════════
      BALANCED DOUBLES MATCHUP GENERATOR UI
   ═══════════════════════════════════════ */
+  function loadMuWaitlist() {
+    const key = `tacticore_match_waitlist_${S.slug}_${S.activeSport}`;
+    if (key === muWaitlistStorageKey) return;
+    muWaitlistStorageKey = key;
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || '[]');
+      muWaitlist = Array.isArray(saved) ? saved.filter((id) => getP(id)) : [];
+    } catch (error) {
+      muWaitlist = [];
+      console.warn('Could not read the local doubles waitlist:', error);
+      toast('⚠️ The saved waitlist could not be read; starting with an empty list.');
+    }
+  }
+
+  function saveMuWaitlist() {
+    try {
+      localStorage.setItem(muWaitlistStorageKey, JSON.stringify(muWaitlist));
+    } catch (error) {
+      console.error('Could not save the local doubles waitlist:', error);
+      toast('⚠️ Could not save the waitlist on this device.');
+    }
+  }
+
+  function renderMuWaitlist() {
+    const el = document.getElementById('muWaitlist');
+    if (!el) return;
+    const valid = muWaitlist.filter((id) => getP(id));
+    if (valid.length !== muWaitlist.length) {
+      muWaitlist = valid;
+      saveMuWaitlist();
+    }
+    el.innerHTML = muWaitlist.length
+      ? `<div class="slabel">Playing order / waitlist · ${muWaitlist.length}</div><div class="mu-waitlist">${muWaitlist.map((id, index) => `<span class="mu-wait-item"><b>${index + 1}.</b> ${esc(getP(id)?.name || '?')}<button type="button" data-mu-up="${esc(id)}" aria-label="Move up" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" data-mu-down="${esc(id)}" aria-label="Move down" ${index === muWaitlist.length - 1 ? 'disabled' : ''}>↓</button><button type="button" data-mu-remove="${esc(id)}" aria-label="Remove from waitlist">×</button></span>`).join('')}</div>`
+      : '<p style="font-size:.72rem;color:var(--txt3);margin:4px 0 10px">No one is queued yet.</p>';
+    el.querySelectorAll('[data-mu-remove]').forEach((button) => button.addEventListener('click', () => {
+      muWaitlist = muWaitlist.filter((id) => id !== button.dataset.muRemove);
+      saveMuWaitlist();
+      lastMuSuggestions = [];
+      document.getElementById('muResults').innerHTML = '';
+      renderMuWaitlist();
+    }));
+    el.querySelectorAll('[data-mu-up],[data-mu-down]').forEach((button) => button.addEventListener('click', () => {
+      const id = button.dataset.muUp || button.dataset.muDown;
+      const index = muWaitlist.indexOf(id);
+      const next = index + (button.dataset.muUp ? -1 : 1);
+      if (index < 0 || next < 0 || next >= muWaitlist.length) return;
+      [muWaitlist[index], muWaitlist[next]] = [muWaitlist[next], muWaitlist[index]];
+      saveMuWaitlist();
+      lastMuSuggestions = [];
+      document.getElementById('muResults').innerHTML = '';
+      renderMuWaitlist();
+    }));
+  }
+
+  function rotateMuWaitlist(match) {
+    loadMuWaitlist();
+    if (match.type !== 'doubles') return;
+    lastMuSuggestions = [];
+    if (!muWaitlist.length) return;
+    const played = [...match.team_a, ...match.team_b].filter((id) => muWaitlist.includes(id));
+    if (!played.length) return;
+    muWaitlist = muWaitlist.filter((id) => !played.includes(id)).concat(played);
+    saveMuWaitlist();
+  }
+
   function renderMatchupsPage() {
     const poolEl = document.getElementById('muPlayerPool');
     const resEl = document.getElementById('muResults');
     if (!poolEl) return;
+    loadMuWaitlist();
+    renderMuWaitlist();
 
     if (S.data.players.length < 4) {
       poolEl.innerHTML = '';
@@ -1199,7 +1357,7 @@
     poolEl.innerHTML = S.data.players
       .map((p) => {
         const on = selectedMuPlayers.has(p.id);
-        return `<button type="button" class="mu-chip${on ? ' on' : ''}" data-mu-pid="${p.id}">${esc(p.name)} (${getPElo(p, 'doubles')})</button>`;
+        return `<button type="button" class="mu-chip${on ? ' on' : ''}" data-mu-pid="${esc(p.id)}">${esc(p.name)} (${getPElo(p, 'doubles')})${muWaitlist.includes(p.id) ? ' · queued' : ''}</button>`;
       })
       .join('');
 
@@ -1208,13 +1366,14 @@
         const id = btn.dataset.muPid;
         if (selectedMuPlayers.has(id)) selectedMuPlayers.delete(id);
         else selectedMuPlayers.add(id);
+        lastMuSuggestions = [];
         renderMatchupsPage();
       });
     });
 
     if (lastMuSuggestions.length) {
       renderMuSuggestions(lastMuSuggestions);
-    }
+    } else resEl.innerHTML = '';
   }
 
   function renderMuSuggestions(suggestions) {
@@ -1243,13 +1402,17 @@
         const sitHtml = sug.sittingOut?.length
           ? `<div style="font-size:.74rem;color:var(--txt2);margin-top:4px;">🪑 Resting: ${sug.sittingOut.map((p) => esc(p.name)).join(', ')}</div>`
           : '';
+        const repeatHtml = sug.pairRepeats
+          ? `<div style="font-size:.68rem;color:var(--txt3);margin-top:4px;">${sug.pairRepeats} recent pairing repeat${sug.pairRepeats === 1 ? '' : 's'} · ${sug.teammateRepeats || 0} teammate, ${sug.opponentRepeats || 0} opponent</div>`
+          : '<div style="font-size:.68rem;color:#15803d;margin-top:4px;">No recent pairing repeats</div>';
         return `<div class="mu-card${isBest ? ' best' : ''}">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
-            <span style="font-weight:800;font-size:.86rem">${isBest ? '✨ Most Balanced Pairing' : `Option ${idx + 1}`}</span>
+            <span style="font-weight:800;font-size:.86rem">${isBest ? '✨ Best Waitlist Turn' : `Option ${idx + 1}`}</span>
             <button type="button" class="btn btn-wa btn-xs" onclick="window._waShareMatchup(${idx})">💬 Share on WhatsApp</button>
           </div>
           ${courtsHtml}
           ${sitHtml}
+          ${repeatHtml}
         </div>`;
       })
       .join('');
@@ -1771,7 +1934,10 @@
     document.querySelectorAll('#fmtToggle .tgl-btn').forEach((button) => {
       button.classList.toggle('on', button.dataset.f === initialFormat);
     });
-    for (const p of S.data.players) { if (p.tournament_wins === undefined) p.tournament_wins = 0; }
+    for (const p of S.data.players) {
+      if (p.tournament_wins === undefined) p.tournament_wins = 0;
+      if (!Array.isArray(p.goals)) p.goals = [];
+    }
 
     // Ensure consistent ratings from immutable match ledger
     const needsMig = S.data.players.some((p) => p.elo_s === undefined);
@@ -1871,6 +2037,39 @@
     document.getElementById('btnRetryGroupLoad').addEventListener('click', () => location.reload());
   }
 
+  function cloudSetupErrorMessage(error) {
+    const message = error?.message || String(error);
+    if (/anonymous sign.?ins? are disabled/i.test(message)) {
+      return `${message} Enable Authentication → Sign In / Providers → Anonymous Sign-Ins in the Supabase dashboard.`;
+    }
+    if (/relation .* does not exist|column .* does not exist|could not find the table|schema cache/i.test(message)) {
+      return `${message} Apply the current supabase/schema.sql in the Supabase SQL Editor.`;
+    }
+    return `Supabase request failed: ${message}`;
+  }
+
+  function setCloudSetupStatus(message, isError = false) {
+    const status = document.getElementById('supabaseSetupStatus');
+    if (!status) return;
+    status.textContent = message;
+    status.classList.toggle('error', isError);
+  }
+
+  async function runCloudSetupCheck() {
+    const button = document.getElementById('btnCheckSupabase');
+    if (button) button.disabled = true;
+    setCloudSetupStatus('Checking Supabase sign-in and database access…');
+    try {
+      const result = await DB.checkCloudSetup();
+      setCloudSetupStatus(result.message);
+    } catch (error) {
+      console.error('Supabase setup check failed:', error);
+      setCloudSetupStatus(cloudSetupErrorMessage(error), true);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   function showWelcome() {
     const sportSwitcher = document.getElementById('sportSwitcher');
     if (sportSwitcher) sportSwitcher.style.display = 'none';
@@ -1879,6 +2078,9 @@
     document.getElementById('appBnav').style.display = 'none';
     document.querySelectorAll('.pg').forEach((p) => (p.style.display = 'none'));
     document.getElementById('viewBanner').style.display = 'none';
+    const setupButton = document.getElementById('btnCheckSupabase');
+    if (setupButton) setupButton.onclick = runCloudSetupCheck;
+    void runCloudSetupCheck();
 
     const meta = DB.getLocalGroups();
     const slugs = Object.keys(meta).sort((a, b) => (meta[b].lastAccessed || '').localeCompare(meta[a].lastAccessed || ''));
@@ -1943,7 +2145,9 @@
         if (!created) throw new Error('Could not generate an unused group code. Try again.');
         location.href = buildURL(s, '', '');
       } catch (err) {
-        alert('Could not create group: ' + err.message);
+        const message = cloudSetupErrorMessage(err);
+        setCloudSetupStatus(message, true);
+        alert('Could not create group: ' + message);
       }
     });
 
@@ -1963,6 +2167,7 @@
     document.getElementById('activeSportSelect')?.addEventListener('change', (event) => {
       S.activeSport = event.target.value;
       localStorage.setItem(`sq_elo_active_sport_${S.slug}`, S.activeSport);
+      lastMuSuggestions = [];
       quickScoreChoice = null;
       renderSportSwitcher();
       const currentType = document.querySelector('#typeToggle .tgl-btn.on')?.dataset.t || 'singles';
@@ -2038,7 +2243,7 @@
       const n = document.getElementById('newPlayerName').value.trim();
       if (!n) { alert('Enter a player name.'); return; }
       if (getPByName(n)) { alert('Player already exists.'); return; }
-      const p = { id: genId(), name: n, elo_s: 1000, elo_d: 1000, matches_played: 0, wins: 0, losses: 0, mp_s: 0, w_s: 0, l_s: 0, mp_d: 0, w_d: 0, l_d: 0, sport_ratings: {}, tournament_wins: 0 };
+      const p = { id: genId(), name: n, elo_s: 1000, elo_d: 1000, matches_played: 0, wins: 0, losses: 0, mp_s: 0, w_s: 0, l_s: 0, mp_d: 0, w_d: 0, l_d: 0, sport_ratings: {}, goals: [], tournament_wins: 0 };
       S.data.players.push(p);
       persistLocal();
       try { await DB.addPlayer(S.slug, p); } catch (err) { toast('⚠️ Cloud sync issue: ' + err.message); }
@@ -2131,6 +2336,7 @@
       }
 
       const match = await recordMatch({ date, type: isDbl ? 'doubles' : 'singles', sport_id: S.activeSport, format: fmt, team_a, team_b, games, score_a: sa, score_b: sb });
+      if (match.status === 'confirmed') rotateMuWaitlist(match);
       quickScoreChoice = null;
       renderGameInputs();
       refreshAll();
@@ -2166,6 +2372,7 @@
         ${bonusList.length ? `<div class="bonus-row">${bonusList.map((b) => `<span class="badge b-pd">${b}</span>`).join('')}</div>` : ''}
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn-wa btn-sm" onclick="window._waShareMatch('${match.id}')">💬 ${isPending ? 'Send Confirmation to WhatsApp' : 'Share Result on WhatsApp'}</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="window._shareMatchCard('${match.id}')">🖼 ${isPending ? 'Projected match card' : 'Share match card'}</button>
         </div>
       </div>`;
     });
@@ -2181,8 +2388,29 @@
       document.getElementById('muResults').innerHTML = '';
       renderMatchupsPage();
     });
+    document.getElementById('btnMuQueueSelected')?.addEventListener('click', () => {
+      for (const id of selectedMuPlayers) {
+        if (!muWaitlist.includes(id)) muWaitlist.push(id);
+      }
+      selectedMuPlayers.clear();
+      saveMuWaitlist();
+      lastMuSuggestions = [];
+      document.getElementById('muResults').innerHTML = '';
+      renderMatchupsPage();
+    });
+    document.getElementById('btnMuQueueClear')?.addEventListener('click', () => {
+      if (!muWaitlist.length) return;
+      muWaitlist = [];
+      saveMuWaitlist();
+      lastMuSuggestions = [];
+      document.getElementById('muResults').innerHTML = '';
+      renderMatchupsPage();
+    });
     document.getElementById('btnGenMatchups')?.addEventListener('click', () => {
-      lastMuSuggestions = ELO.generateBalancedDoubles(S.data.players, [...selectedMuPlayers], S.activeSport);
+      loadMuWaitlist();
+      const selectedIds = [...new Set([...muWaitlist, ...selectedMuPlayers])];
+      const recent = confirmedMatches().filter((match) => match.type === 'doubles').slice(-12);
+      lastMuSuggestions = ELO.generateBalancedDoubles(S.data.players, selectedIds, S.activeSport, recent);
       renderMuSuggestions(lastMuSuggestions);
     });
 
@@ -3052,6 +3280,132 @@
     return html;
   }
 
+  function getGoalProgress(player, goal) {
+    const sportId = goal.sport_id || S.activeSport;
+    if (goal.metric === 'rating') {
+      const type = goal.category === 'doubles' ? 'doubles' : 'singles';
+      return ELO.getPElo(player, type, sportId);
+    }
+    return S.data.matches.filter((match) =>
+      (match.status || 'confirmed') === 'confirmed' &&
+      (match.sport_id || 'squash') === sportId &&
+      (goal.category === 'all' || match.type === goal.category) &&
+      [...match.team_a, ...match.team_b].includes(player.id)
+    ).length;
+  }
+
+  function renderPlayerGoals(pid) {
+    const player = getP(pid);
+    if (!player) return '';
+    const goals = Array.isArray(player.goals) ? player.goals : [];
+    if (!goals.length) {
+      return `<p style="font-size:.76rem;color:var(--txt3)">${S.viewMode ? 'No goals set.' : 'Set a few targets to keep progress focused.'}</p>`;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    return `<div class="goal-list">${goals.map((goal) => {
+      const current = getGoalProgress(player, goal);
+      const complete = current >= goal.target;
+      const progress = Math.min(100, Math.round((current / goal.target) * 100));
+      const sportName = SquashSports.getProfile(S.data.settings, goal.sport_id || S.activeSport).name;
+      const metricLabel = goal.metric === 'rating'
+        ? `${goal.category === 'doubles' ? 'Doubles' : 'Singles'} ELO`
+        : `${goal.category === 'all' ? 'all' : goal.category} matches`;
+      const due = goal.due_date
+        ? `<span class="${!complete && goal.due_date < today ? 'elo-neg' : ''}">${!complete && goal.due_date < today ? 'Overdue · ' : 'Due · '}${esc(goal.due_date)}</span>`
+        : '<span>No deadline</span>';
+      return `<div class="goal-item">
+        <div class="goal-head"><span class="${complete ? 'goal-done' : ''}">${complete ? '✓ ' : ''}${esc(metricLabel)}: ${goal.target} · ${esc(sportName)}</span>${S.viewMode ? '' : `<button type="button" class="btn btn-ghost btn-xs" data-delete-goal="${esc(goal.id)}" aria-label="Remove goal">Remove</button>`}</div>
+        <div class="goal-track"><div class="goal-fill" style="width:${progress}%"></div></div>
+        <div class="goal-meta"><span>${current} / ${goal.target} · ${progress}%</span>${due}</div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+
+  function openPlayerGoalEditor(pid) {
+    if (S.viewMode) return;
+    const normalized = DB.normalizeSettings(S.data.settings);
+    const profiles = normalized.sport_profiles;
+    const sports = Object.values(profiles).filter((profile) =>
+      normalized.enabled_sports.includes(profile.id)
+    );
+    const sportOptions = sports.map((sport) =>
+      `<option value="${esc(sport.id)}" ${sport.id === S.activeSport ? 'selected' : ''}>${esc(sport.name)}</option>`
+    ).join('');
+    openModal('Add player goal', `<div class="col" style="gap:10px;">
+      <label>Goal type<select id="goalMetric"><option value="rating">Reach an ELO rating</option><option value="matches">Play a number of matches</option></select></label>
+      <label>Rating / match category<select id="goalCategory"><option value="singles">Singles</option><option value="doubles">Doubles</option><option value="all">All match types</option></select></label>
+      <label>Sport<select id="goalSport">${sportOptions}</select></label>
+      <label>Target<input id="goalTarget" type="number" min="1" max="3000" step="1" placeholder="e.g. 1200"></label>
+      <label>Optional deadline<input id="goalDueDate" type="date"></label>
+      <p id="goalError" class="edit-error" role="alert"></p>
+      <div class="row"><button class="btn btn-p" id="btnSavePlayerGoal">Save goal</button><button class="btn btn-ghost" id="btnCancelPlayerGoal">Cancel</button></div>
+    </div>`);
+    const metric = document.getElementById('goalMetric');
+    const category = document.getElementById('goalCategory');
+    const target = document.getElementById('goalTarget');
+    metric.addEventListener('change', () => {
+      category.querySelector('[value="all"]').disabled = metric.value === 'rating';
+      if (metric.value === 'rating' && category.value === 'all') category.value = 'singles';
+      target.max = metric.value === 'rating' ? '3000' : '10000';
+      target.placeholder = metric.value === 'rating' ? 'e.g. 1200' : 'e.g. 20';
+    });
+    metric.dispatchEvent(new Event('change'));
+    document.getElementById('btnCancelPlayerGoal').addEventListener('click', closeModal);
+    document.getElementById('btnSavePlayerGoal').addEventListener('click', async () => {
+      const metricValue = metric.value;
+      const categoryValue = category.value;
+      const targetValue = Number(target.value);
+      const errorEl = document.getElementById('goalError');
+      if (!Number.isInteger(targetValue) || targetValue < 1 ||
+          (metricValue === 'rating' && targetValue > 3000) ||
+          (metricValue === 'matches' && targetValue > 10000)) {
+        errorEl.textContent = 'Enter a positive whole-number target.';
+        return;
+      }
+      if (metricValue === 'rating' && categoryValue === 'all') {
+        errorEl.textContent = 'Choose Singles or Doubles for an ELO goal.';
+        return;
+      }
+      const player = getP(pid);
+      if (!player) return;
+      const goal = {
+        id: genId(),
+        metric: metricValue,
+        category: categoryValue,
+        sport_id: document.getElementById('goalSport').value,
+        target: targetValue,
+        due_date: document.getElementById('goalDueDate').value || null,
+        created_at: new Date().toISOString().slice(0, 10),
+      };
+      player.goals = Array.isArray(player.goals) ? player.goals : [];
+      player.goals.push(goal);
+      persistLocal();
+      closeModal();
+      refreshAll();
+      try {
+        if (!S.viewMode) await DB.syncRecalculatedState(S.slug, S.name, S.data);
+      } catch (error) {
+        console.error('Player goal cloud sync failed:', error);
+        toast('⚠️ Goal saved on this device; cloud sync failed: ' + error.message);
+      }
+    });
+  }
+
+  async function deletePlayerGoal(pid, goalId) {
+    if (S.viewMode || !confirm('Remove this goal?')) return;
+    const player = getP(pid);
+    if (!player) return;
+    player.goals = (Array.isArray(player.goals) ? player.goals : []).filter((goal) => goal.id !== goalId);
+    persistLocal();
+    refreshAll();
+    try {
+      await DB.syncRecalculatedState(S.slug, S.name, S.data);
+    } catch (error) {
+      console.error('Player goal cloud sync failed:', error);
+      toast('⚠️ Goal removed on this device; cloud sync failed: ' + error.message);
+    }
+  }
+
   let profileChartType = 'singles';
   function renderProfile(pid) {
     const wrap = document.getElementById('profileWrap');
@@ -3080,11 +3434,13 @@
             ${pill('Win Rate', wr + '%', wr >= 60 ? '#16a34a' : wr >= 40 ? 'var(--warn)' : 'var(--danger)')}
             ${pill('Titles', p.tournament_wins || 0, 'var(--gold)')}
           </div>
-          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${consBadge(pid, 'singles', 'Singles Consistency')}${consBadge(pid, 'doubles', 'Doubles Consistency')}</div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">${confidenceBadge(p, 'singles')} ${confidenceBadge(p, 'doubles')}</div>
+          <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${consBadge(pid, 'singles', 'Singles Consistency')}${consBadge(pid, 'doubles', 'Doubles Consistency')}</div>
         </div>
       </div>
       <div class="card"><div class="card-title">📅 Activity Heatmap <span style="font-weight:400;font-size:.74rem;color:var(--text-3)">— last 6 months</span></div>${renderHeatmap(pid)}</div>
       <div class="card"><div class="card-title">📈 ELO History</div><div class="tgl" id="profChartToggle" style="margin-bottom:10px"><button class="tgl-btn ${profileChartType === 'singles' ? 'on' : ''}" data-pct="singles">Singles</button><button class="tgl-btn ${profileChartType === 'doubles' ? 'on' : ''}" data-pct="doubles">Doubles</button></div><div class="chart-svg-wrap"><svg id="profChartSvg" viewBox="0 0 780 240" style="width:100%;min-width:320px;display:block"></svg></div></div>
+      <div class="card"><div class="card-title">🎯 Player Goals ${S.viewMode ? '' : `<button class="btn btn-p btn-xs" id="btnAddPlayerGoal">+ Add goal</button>`}</div><p style="font-size:.68rem;color:var(--txt3);margin-bottom:10px">Rating confidence: under 5 matches is Provisional, 5–19 is Building, and 20+ is Established. Confidence is shown separately for each sport and match type.</p>${renderPlayerGoals(pid)}</div>
       <div class="card"><div class="card-title">🏅 Achievements</div>${renderAchievements(pid, sc)}</div>
       <div class="card"><div class="card-title">⚔ Head-to-Head Records</div>${renderProfileH2H(pid)}</div>
       <div class="card"><div class="card-title">🕐 Recent Matches</div>${renderProfileRecent(pid)}</div>`;
@@ -3095,6 +3451,10 @@
       e.target.classList.add('on');
       profileChartType = e.target.dataset.pct;
       drawEloChart('profChartSvg', [pid], profileChartType);
+    });
+    document.getElementById('btnAddPlayerGoal')?.addEventListener('click', () => openPlayerGoalEditor(pid));
+    wrap.querySelectorAll('[data-delete-goal]').forEach((button) => {
+      button.addEventListener('click', () => deletePlayerGoal(pid, button.dataset.deleteGoal));
     });
     drawEloChart('profChartSvg', [pid], profileChartType);
   }
@@ -3198,6 +3558,80 @@
     t.rounds.push({ roundNum: rn, matches: [...pairGroup(g0, 'W'), ...pairGroup(g1, 'L')] });
   }
 
+  function recalculateTournamentWins() {
+    for (const player of S.data.players) player.tournament_wins = 0;
+    for (const tournament of S.data.tournaments || []) {
+      if (tournament.status !== 'completed' || !tournament.champion) continue;
+      const champion = tournament.participants.find((participant) => participant.id === tournament.champion);
+      if (champion) {
+        for (const pid of champion.players) {
+          const player = getP(pid);
+          if (player) player.tournament_wins++;
+        }
+      }
+    }
+  }
+
+  function rebuildTournamentLosses(tournament, throughRound) {
+    tournament.losses = Object.fromEntries(tournament.participants.map((participant) => [participant.id, 0]));
+    for (const round of tournament.rounds.filter((entry) => entry.roundNum <= throughRound)) {
+      for (const match of round.matches) {
+        if (match.loser) tournament.losses[match.loser] = (tournament.losses[match.loser] || 0) + 1;
+      }
+    }
+    tournament.status = 'active';
+    tournament.champion = null;
+    tournament.runnerUp = null;
+    const currentRound = tournament.rounds.find((entry) => entry.roundNum === throughRound);
+    if (currentRound?.matches.length && currentRound.matches.every((match) => match.winner)) {
+      generateNextRound(tournament);
+    }
+    if (tournament.status === 'completed' && tournament.champion) {
+      const finalRound = [...tournament.rounds].reverse().find((round) => round.matches.some((match) => match.isGrandFinal && match.winner));
+      tournament.runnerUp = finalRound?.matches.find((match) => match.isGrandFinal && match.winner)?.loser || null;
+    }
+  }
+
+  async function correctTournamentMatch(tournament, roundNum, bracketMatch, ledgerMatch, updates) {
+    const previousWinner = bracketMatch.winner;
+    const ledgerIndex = S.data.matches.findIndex((match) => match.id === ledgerMatch.id);
+    if (ledgerIndex < 0) throw new Error('The recorded tournament match could not be found.');
+    S.data.matches[ledgerIndex] = { ...S.data.matches[ledgerIndex], ...updates };
+    recalcAll();
+    const corrected = S.data.matches.find((match) => match.id === ledgerMatch.id);
+    const winner = corrected.winner === 'a' ? bracketMatch.p1 : bracketMatch.p2;
+    bracketMatch.winner = winner;
+    bracketMatch.loser = winner === bracketMatch.p1 ? bracketMatch.p2 : bracketMatch.p1;
+
+    let removedIds = [];
+    if (winner !== previousWinner) {
+      const downstreamRefs = tournament.rounds
+        .filter((round) => round.roundNum > roundNum)
+        .flatMap((round) => round.matches.map((entry) => entry.matchRef))
+        .filter(Boolean);
+      removedIds = [...new Set([
+        ...downstreamRefs,
+        ...S.data.matches
+          .filter((match) => match.tournament_id === tournament.id && Number(match.tournament_round) > roundNum)
+          .map((match) => match.id),
+      ])];
+      const removedSet = new Set(removedIds);
+      S.data.matches = S.data.matches.filter((match) => !removedSet.has(match.id));
+      tournament.rounds = tournament.rounds.filter((round) => round.roundNum <= roundNum);
+      rebuildTournamentLosses(tournament, roundNum);
+      recalculateTournamentWins();
+      recalcAll();
+    }
+
+    persistLocal();
+    if (!S.viewMode) {
+      if (removedIds.length) await DB.deleteMatchesByIds(S.slug, S.name, removedIds, S.data);
+      await DB.syncRecalculatedState(S.slug, S.name, S.data);
+      await DB.saveTournament(S.slug, S.name, tournament, S.data);
+    }
+    return winner !== previousWinner;
+  }
+
   async function createTournament(name, type, format, participants) {
     const losses = {}; for (const pt of participants) losses[pt.id] = 0;
     const t = { id: genTId(), name, sport_id: S.activeSport, type, format, date_created: new Date().toISOString().slice(0, 10), status: 'active', participants, losses, rounds: [], champion: null, runnerUp: null };
@@ -3228,8 +3662,7 @@
 
     if (t.status === 'completed' && t.champion) {
       t.runnerUp = m.loser;
-      const champ = t.participants.find((p) => p.id === t.champion);
-      if (champ) for (const pid of champ.players) { const pl = getP(pid); if (pl) pl.tournament_wins = (pl.tournament_wins || 0) + 1; }
+      recalculateTournamentWins();
     }
     persistLocal();
     if (!S.viewMode) {
@@ -3264,7 +3697,10 @@
           const wName = tParticipantDisplay(t, m.winner, false), lName = tParticipantDisplay(t, m.loser, false);
           const md = S.data.matches.find((x) => x.id === m.matchRef);
           const scoreStr = md ? (md.games || []).map((g) => `${g.a}-${g.b}${Number.isInteger(g.tiebreak_a) ? ` (${g.tiebreak_a}-${g.tiebreak_b} TB)` : ''}`).join(', ') || `${md.score_a}–${md.score_b}` : '';
-          return `<div class="tmatch ${m.isGrandFinal ? 'tmatch-gf' : ''}"><div class="tmatch-vs"><span class="tname twinner">🏆 ${wName}</span><span style="font-family:var(--mono);font-size:.78rem;color:var(--text-3)">${scoreStr}</span></div><div class="tmatch-vs"><span class="tname tloser">${lName}</span></div></div>`;
+          const editButton = !S.viewMode && md
+            ? `<button class="btn btn-o btn-xs" onclick="window._editTournamentMatch('${t.id}',${roundNum},'${m.id}')">Edit score</button>`
+            : '';
+          return `<div class="tmatch ${m.isGrandFinal ? 'tmatch-gf' : ''}"><div class="tmatch-vs"><span class="tname twinner">🏆 ${wName}</span><span style="font-family:var(--mono);font-size:.78rem;color:var(--text-3)">${scoreStr}</span></div><div class="tmatch-vs"><span class="tname tloser">${lName}</span></div>${editButton}</div>`;
         }
         const p1n = tParticipantDisplay(t, m.p1, false), p2n = tParticipantDisplay(t, m.p2, false);
         const maxG = t.format === 'bo5' ? 5 : t.format === 'bo3' ? 3 : 1;
@@ -3293,6 +3729,127 @@
       document.getElementById(`tg_${matchId}_tb${index}_a`).value = '';
       document.getElementById(`tg_${matchId}_tb${index}_b`).value = '';
     }
+  };
+
+  window._editTournamentMatch = async function (tid, roundNum, bracketMatchId) {
+    if (S.viewMode || !(await requireAdminPin('edit a tournament score'))) return;
+    const tournament = S.data.tournaments.find((entry) => entry.id === tid);
+    const round = tournament?.rounds.find((entry) => entry.roundNum === roundNum);
+    const bracketMatch = round?.matches.find((entry) => entry.id === bracketMatchId);
+    const match = S.data.matches.find((entry) => entry.id === bracketMatch?.matchRef);
+    if (!tournament || !bracketMatch?.winner || !match) {
+      toast('⚠️ This completed tournament match could not be found.');
+      return;
+    }
+
+    const profile = SquashSports.getProfile(S.data.settings, tournament.sport_id || 'squash');
+    const maxGames = tournament.format === 'bo5' ? 5 : tournament.format === 'single' ? 1 : 3;
+    const winTarget = tournament.format === 'bo5' ? 3 : tournament.format === 'bo3' ? 2 : 1;
+    const quickScore = !match.games?.length;
+    const fields = quickScore
+      ? `<div class="edit-team-grid">
+          <div class="fg"><label for="tourEditScoreA">Team A wins</label><input id="tourEditScoreA" type="number" min="0" max="${winTarget}" value="${match.score_a}"></div>
+          <div class="fg"><label for="tourEditScoreB">Team B wins</label><input id="tourEditScoreB" type="number" min="0" max="${winTarget}" value="${match.score_b}"></div>
+        </div>`
+      : `<div class="edit-game-list">${Array.from({ length: maxGames }, (_, index) => {
+          const game = match.games[index] || {};
+          const number = index + 1;
+          return `<div class="edit-game-row ${profile.scoring.kind === 'sets' ? 'has-tiebreak' : ''}">
+            <span>Game ${number}</span><input aria-label="Game ${number} team A score" id="tourEditGameA${number}" type="number" min="0" value="${game.a ?? ''}">
+            <span>–</span><input aria-label="Game ${number} team B score" id="tourEditGameB${number}" type="number" min="0" value="${game.b ?? ''}">
+            ${profile.scoring.kind === 'sets' ? `<input aria-label="Game ${number} tiebreak team A score" id="tourEditTbA${number}" type="number" min="0" placeholder="TB A" value="${game.tiebreak_a ?? ''}">
+            <input aria-label="Game ${number} tiebreak team B score" id="tourEditTbB${number}" type="number" min="0" placeholder="TB B" value="${game.tiebreak_b ?? ''}">` : ''}
+          </div>`;
+        }).join('')}</div>`;
+    openModal('Correct tournament score', `<div class="match-edit-form">
+      <p class="edit-hint">${esc(tournament.name)} · Round ${roundNum} · ${esc(profile.name)}</p>
+      <p class="edit-hint">${tParticipantDisplay(tournament, bracketMatch.p1, false)} vs ${tParticipantDisplay(tournament, bracketMatch.p2, false)}</p>
+      <div class="slabel">Correct score</div>${fields}
+      <p class="edit-hint">If the winner changes, all recorded later rounds are removed, the bracket is rebuilt, and ratings are replayed.</p>
+      <div id="tourEditError" class="edit-error" role="alert"></div>
+      <div class="row"><button class="btn btn-p" id="btnSaveTournamentScore">Save correction</button><button class="btn btn-ghost" id="btnCancelTournamentScore">Cancel</button></div>
+    </div>`);
+    document.getElementById('btnCancelTournamentScore').addEventListener('click', closeModal);
+    document.getElementById('btnSaveTournamentScore').addEventListener('click', async () => {
+      const errorEl = document.getElementById('tourEditError');
+      const fail = (message) => { errorEl.textContent = message; };
+      let games = [];
+      let scoreA = 0;
+      let scoreB = 0;
+      if (quickScore) {
+        scoreA = Number(document.getElementById('tourEditScoreA').value);
+        scoreB = Number(document.getElementById('tourEditScoreB').value);
+        if (!Number.isInteger(scoreA) || !Number.isInteger(scoreB) || scoreA < 0 || scoreB < 0 ||
+            (scoreA !== winTarget && scoreB !== winTarget) || scoreA === scoreB) {
+          return fail(`A quick score must show one side reaching ${winTarget}.`);
+        }
+      } else {
+        for (let number = 1; number <= maxGames; number++) {
+          const aText = document.getElementById(`tourEditGameA${number}`).value;
+          const bText = document.getElementById(`tourEditGameB${number}`).value;
+          if (!aText && !bText) {
+            if (number <= winTarget) return fail(`Enter at least ${winTarget} game scores.`);
+            break;
+          }
+          if (!aText || !bText) return fail(`Enter both scores for game ${number}.`);
+          const a = Number(aText), b = Number(bText);
+          if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0) return fail(`Game ${number} scores must be non-negative whole numbers.`);
+          const game = { a, b };
+          let gameWinner;
+          if (profile.scoring.kind === 'sets') {
+            const tbA = document.getElementById(`tourEditTbA${number}`).value;
+            const tbB = document.getElementById(`tourEditTbB${number}`).value;
+            const tiebreakA = tbA === '' ? undefined : Number(tbA);
+            const tiebreakB = tbB === '' ? undefined : Number(tbB);
+            const needsTiebreak = Math.max(a, b) === profile.scoring.tiebreakAt + 1 &&
+              Math.min(a, b) === profile.scoring.tiebreakAt;
+            if (!needsTiebreak && (tbA !== '' || tbB !== '')) return fail(`Game ${number} does not need a tiebreak.`);
+            gameWinner = SquashSports.setWinner(a, b, tiebreakA, tiebreakB, profile.scoring);
+            if (!gameWinner) return fail(`Game ${number} needs a valid set score and tiebreak, if required.`);
+            if (Number.isInteger(tiebreakA) && Number.isInteger(tiebreakB)) {
+              game.tiebreak_a = tiebreakA;
+              game.tiebreak_b = tiebreakB;
+            }
+          } else {
+            if (!SquashSports.isWinningRallyGame(a, b, profile.scoring)) return fail(`Game ${number} score is not valid for ${profile.name}.`);
+            gameWinner = a > b ? 'a' : 'b';
+          }
+          games.push(game);
+          if (gameWinner === 'a') scoreA++;
+          else scoreB++;
+          if (scoreA === winTarget || scoreB === winTarget) {
+            const laterScores = Array.from({ length: maxGames - number }, (_, index) => number + index + 1)
+              .some((gameNumber) => document.getElementById(`tourEditGameA${gameNumber}`).value || document.getElementById(`tourEditGameB${gameNumber}`).value);
+            if (laterScores) return fail('Remove scores entered after the match was decided.');
+            break;
+          }
+        }
+        if (scoreA !== winTarget && scoreB !== winTarget) return fail(`One side must reach ${winTarget} games.`);
+      }
+
+      const winnerAfter = scoreA > scoreB ? bracketMatch.p1 : bracketMatch.p2;
+      const changesWinner = winnerAfter !== bracketMatch.winner;
+      if (!confirm(changesWinner
+        ? 'This changes the winner. All recorded later-round matches will be removed and the bracket rebuilt. Those scores will need to be entered again. Continue?'
+        : 'Save this score correction and recalculate later ratings?')) return;
+      try {
+        const winnerChanged = await correctTournamentMatch(tournament, roundNum, bracketMatch, match, {
+          games,
+          score_a: scoreA,
+          score_b: scoreB,
+        });
+        closeModal();
+        refreshAll();
+        renderTournamentDetail(tournament.id);
+        toast(winnerChanged ? 'Tournament bracket rebuilt; later rounds need new scores.' : 'Tournament score corrected and ratings recalculated.');
+      } catch (error) {
+        console.error('Tournament score correction failed:', error);
+        closeModal();
+        refreshAll();
+        renderTournamentDetail(tournament.id);
+        toast('⚠️ Correction saved locally; cloud sync failed: ' + error.message);
+      }
+    });
   };
 
   function renderTournamentDetail(tid) {
@@ -3427,12 +3984,9 @@
     if (!(await requireAdminPin(`delete tournament "${t.name}"`))) return;
     const cnt = S.data.matches.filter((m) => m.tournament_id === tid).length;
     if (!confirm(`Delete tournament "${t.name}"? This also removes its ${cnt} recorded match${cnt !== 1 ? 'es' : ''} and reverses their ELO changes.`)) return;
-    if (t.status === 'completed' && t.champion) {
-      const champ = t.participants.find((p) => p.id === t.champion);
-      if (champ) for (const pid of champ.players) { const pl = getP(pid); if (pl) pl.tournament_wins = Math.max(0, (pl.tournament_wins || 1) - 1); }
-    }
     S.data.matches = S.data.matches.filter((m) => m.tournament_id !== tid);
     S.data.tournaments = S.data.tournaments.filter((x) => x.id !== tid);
+    recalculateTournamentWins();
     S.activeTournament = null;
     recalcAll();
     await DB.deleteTournamentById(S.slug, S.name, tid, S.data);

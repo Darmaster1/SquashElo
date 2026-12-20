@@ -66,6 +66,10 @@
       <div class="fg"><label for="newAdminPin">Admin PIN (Optional — protects edits &amp; resets)</label><input type="password" id="newAdminPin" placeholder="e.g. 1234" maxlength="12" inputmode="numeric"/></div>
     </div>
     <button class="btn btn-p" id="btnCreate" style="width:100%">Create Group →</button>
+    <div class="supabase-setup" aria-live="polite">
+      <div><strong>Cloud setup</strong><p id="supabaseSetupStatus">Checking Supabase…</p></div>
+      <button class="btn btn-ghost btn-xs" id="btnCheckSupabase" type="button">Check again</button>
+    </div>
     <div style="margin-top:12px;border-top:1px solid var(--bdr-dim);padding-top:12px;">
       <div class="row ae">
         <div class="fg" style="flex:1"><label for="joinSlug">Or Open Existing Group Code</label><input type="text" id="joinSlug" placeholder="friday-club-k7m4x8p2qz" maxlength="40"/></div>
@@ -103,6 +107,7 @@
 
   <div class="pgrid" id="playerGrid"></div>
   <div class="empty" id="emptyPlayers" style="display:none"><div class="empty-ico">🏸</div><p class="empty-txt">No players yet. Add your first player above.</p></div>
+  <div id="clubInsights"></div>
 
   <div style="margin-top:18px;">
     <div class="row" style="align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
@@ -226,8 +231,14 @@
           <button class="btn btn-ghost btn-xs" id="btnMuClear">Clear</button>
         </div>
       </div>
-      <p style="font-size:.76rem;color:var(--txt2);margin-bottom:8px;">Tap 4 or more players on court today. Pairings are balanced using live <strong>Doubles ELO</strong>.</p>
+      <p style="font-size:.76rem;color:var(--txt2);margin-bottom:8px;">Select players who are here, then add them to the waitlist. Pairings balance live <strong>Doubles ELO</strong>, rotate rest time, and avoid recent repeats where balance is close.</p>
       <div class="mu-chip-pool" id="muPlayerPool"></div>
+      <div class="mu-waitlist-tools">
+        <button class="btn btn-o btn-sm" id="btnMuQueueSelected">Add selected to waitlist</button>
+        <button class="btn btn-ghost btn-sm" id="btnMuQueueClear">Clear waitlist</button>
+      </div>
+      <div id="muWaitlist"></div>
+      <p class="mu-waitlist-note">The waitlist is stored on this device. Players at the top get priority; played players rotate to the end.</p>
       <button class="btn btn-p" id="btnGenMatchups">Generate Fair Court Pairings</button>
       <div id="muResults" style="margin-top:14px;"></div>
     </div>

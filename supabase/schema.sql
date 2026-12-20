@@ -49,9 +49,11 @@ create table if not exists public.players (
   losses integer not null default 0,
   tournament_wins integer not null default 0,
   sport_ratings jsonb not null default '{}'::jsonb,
+  goals jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
 );
 alter table public.players add column if not exists sport_ratings jsonb not null default '{}'::jsonb;
+alter table public.players add column if not exists goals jsonb not null default '[]'::jsonb;
 create index if not exists idx_players_group on public.players(group_slug);
 
 -- 3. MATCHES (Immutable match ledger + two-sided confirmation status)

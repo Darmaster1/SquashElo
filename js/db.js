@@ -27,15 +27,37 @@
     return global.SQUASH_CONFIG || {};
   }
 
-  function isCloudEnabled() {
+  function hasCloudConfig() {
     const c = cfg();
     return Boolean(
       c.SUPABASE_URL &&
         c.SUPABASE_ANON_KEY &&
-        c.SUPABASE_URL.startsWith('http') &&
+        c.SUPABASE_URL.startsWith('http')
+    );
+  }
+
+  function isCloudEnabled() {
+    return Boolean(
+      hasCloudConfig() &&
         global.supabase &&
         typeof global.supabase.createClient === 'function'
     );
+  }
+
+  async function checkCloudSetup() {
+    if (!hasCloudConfig()) {
+      return { mode: 'local', ok: true, message: 'Cloud is not configured; groups will be saved on this device.' };
+    }
+    if (!isCloudEnabled()) {
+      throw new Error('Supabase is configured, but its client library did not load. Check your connection and reload this page.');
+    }
+    const sb = getClient();
+    await ensureAuthenticated(sb);
+    const { error } = await sb.from('groups').select('slug').limit(1);
+    if (error) throw new Error(`Supabase database check failed: ${error.message}`);
+    const { error: playerSchemaError } = await sb.from('players').select('goals').limit(0);
+    if (playerSchemaError) throw new Error(`Supabase player schema check failed: ${playerSchemaError.message}`);
+    return { mode: 'cloud', ok: true, message: 'Cloud is ready. Anonymous sign-in and database access are working.' };
   }
 
   function getClient() {
@@ -200,6 +222,9 @@
     };
 
     const sb = getClient();
+    if (hasCloudConfig() && !sb) {
+      throw new Error('Supabase is configured, but its client library did not load. Check your connection and reload this page.');
+    }
     if (sb) {
       await ensureAuthenticated(sb);
       const { error } = await sb.rpc('create_group', {
@@ -266,6 +291,7 @@
         wins: player.wins ?? 0,
         losses: player.losses ?? 0,
         sport_ratings: player.sport_ratings || {},
+        goals: player.goals || [],
         tournament_wins: player.tournament_wins ?? 0,
       };
       const { error } = await sb.from('players').insert(row);
@@ -313,6 +339,7 @@
         wins: p.wins ?? 0,
         losses: p.losses ?? 0,
         sport_ratings: p.sport_ratings || {},
+        goals: p.goals || [],
         tournament_wins: p.tournament_wins ?? 0,
       }));
       const { error } = await sb.from('players').upsert(playerRows, { onConflict: 'id' });
@@ -394,6 +421,15 @@
     const { error } = await sb.from('matches').delete().eq('id', mid).eq('group_slug', slug);
     if (error) throw new Error(error.message);
     await syncRecalculatedState(slug, name, data);
+  }
+
+  async function deleteMatchesByIds(slug, name, mids, data) {
+    saveLocalSnapshot(slug, name, data);
+    if (!mids.length) return;
+    const sb = getClient();
+    if (!sb) return;
+    const { error } = await sb.from('matches').delete().eq('group_slug', slug).in('id', mids);
+    if (error) throw new Error(error.message);
   }
 
   async function saveTournament(slug, name, t, data) {
@@ -504,6 +540,8 @@
     defaultSettings,
     normalizeSettings,
     isCloudEnabled,
+    hasCloudConfig,
+    checkCloudSetup,
     getClient,
     sha256Hex,
     getLocalGroups,
@@ -518,6 +556,7 @@
     syncRecalculatedState,
     saveMatch,
     deleteMatchById,
+    deleteMatchesByIds,
     saveTournament,
     deleteTournamentById,
     resetGroupCloud,
