@@ -1,6 +1,8 @@
-   # Racket ELO — Free-Tier Cloud, PWA & Razorpay Setup Guide
+   # Tacticore — Free-Tier Cloud, PWA & Razorpay Setup Guide
 
 Everything runs on **$0/month free tiers** (no credit card required for Supabase, Netlify/Cloudflare Pages, or WhatsApp sharing).
+
+   Match History lets admins edit regular matches, recalculating the affected ratings, and inspect each player's ELO math with **Calc**. Tournament results stay managed by their tournament brackets.
 
    Each group can track Squash, Badminton, Pickleball, Padel, Tennis, Racquetball, and Table Tennis with independent singles/doubles ratings, scoring profiles, and editable K factors.
 

@@ -1,4 +1,4 @@
-// Racket ELO — Persistent Cloud Database (Supabase) + Local Offline Fallback
+// Tacticore — Persistent Cloud Database (Supabase) + Local Offline Fallback
 (function (global) {
   'use strict';
 

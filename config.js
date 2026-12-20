@@ -1,4 +1,4 @@
-// Racket ELO — Free-Tier Configuration
+// Tacticore — Free-Tier Configuration
 // ---------------------------------------------------------------------------
 // 1. Leave SUPABASE_URL / SUPABASE_ANON_KEY empty to run in Local Mode
 //    (everything still works offline in localStorage + compressed links).

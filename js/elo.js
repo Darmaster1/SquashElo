@@ -1,4 +1,4 @@
-// Racket ELO — Deterministic ELO Engine, Provisional K, Breakdown & Matchup Generator
+// Tacticore — Deterministic ELO Engine, Provisional K, Breakdown & Matchup Generator
 (function (global) {
   'use strict';
 
@@ -229,6 +229,7 @@
         playerEloBefore: pElo,
         oppEloAvg: Math.round(oppAvg),
         expectedPct: Math.round(expWin * 100),
+        expectedScore: Math.round(expWin * 1000000) / 1000000,
         baseDelta: Math.round(baseDelta * 10) / 10,
         underdogBonus: udBonus,
         streakBonus: strBonus,

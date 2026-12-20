@@ -1,4 +1,4 @@
-// Racket ELO — Zero-Cost WhatsApp Sharing (wa.me + Web Share API)
+// Tacticore — Zero-Cost WhatsApp Sharing (wa.me + Web Share API)
 (function (global) {
   'use strict';
 
@@ -31,7 +31,7 @@
     const link = customUrl || baseGroupUrl(slug, mode === 'view' ? 'view' : '');
     const roleLabel = mode === 'view' ? 'View-Only Leaderboard' : 'Join & Log Matches';
     const text =
-      `🏸 *${groupName}* — Racket ELO (${roleLabel})\n` +
+      `🏸 *${groupName}* — Tacticore (${roleLabel})\n` +
       `Open the live ladder & stats:\n${link}`;
     return shareTextOrWhatsApp(text, link);
   }

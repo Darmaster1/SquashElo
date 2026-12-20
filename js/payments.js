@@ -1,4 +1,4 @@
-// Racket ELO — Razorpay Payment Gateway + Direct UPI Fallback ($0/mo Setup)
+// Tacticore — Razorpay Payment Gateway + Direct UPI Fallback ($0/mo Setup)
 (function (global) {
   'use strict';
 
@@ -22,7 +22,7 @@
   function buildUpiLink({ upiId, name, amountInr, note }) {
     const params = new URLSearchParams({
       pa: upiId,
-      pn: name || 'Racket ELO Club',
+      pn: name || 'Tacticore Club',
       am: String(Number(amountInr).toFixed(2)),
       cu: 'INR',
       tn: note || 'Club / Tournament Fee',
@@ -81,7 +81,7 @@
       key: orderData.key_id || (global.SQUASH_CONFIG && global.SQUASH_CONFIG.RAZORPAY_KEY_ID),
       amount: orderData.amount_paise,
       currency: orderData.currency || 'INR',
-      name: groupName || 'Racket ELO',
+      name: groupName || 'Tacticore',
       description,
       order_id: orderData.order_id,
       prefill: { name: payerName },

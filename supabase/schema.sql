@@ -1,5 +1,5 @@
 -- ============================================================================
--- Racket ELO — Supabase PostgreSQL Schema (Free Tier Compatible)
+-- Tacticore — Supabase PostgreSQL Schema (Free Tier Compatible)
 -- Run this entire script once in your Supabase SQL Editor.
 -- ============================================================================
 

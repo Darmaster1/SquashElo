@@ -1,4 +1,4 @@
-const CACHE_NAME = 'squash-elo-v2';
+const CACHE_NAME = 'tacticore-v3';
 const SHELL_ASSETS = [
   './',
   './index.html',

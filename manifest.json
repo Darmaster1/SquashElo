@@ -1,6 +1,6 @@
 {
-  "name": "Racket ELO — Multi-Sport Group Ladder",
-  "short_name": "Racket ELO",
+  "name": "Tacticore — Multi-Sport Group Ladder",
+  "short_name": "Tacticore",
   "description": "Multi-sport group ladder for racket sports, with separate singles and doubles ELO, match tracking, sharing, and tournaments.",
   "start_url": "./",
   "scope": "./",

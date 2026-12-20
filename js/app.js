@@ -463,6 +463,19 @@
     return true;
   }
 
+  async function updateMatch(mid, updates) {
+    invalidateSC();
+    const idx = S.data.matches.findIndex((m) => m.id === mid);
+    if (idx === -1) return false;
+    S.data.matches[idx] = { ...S.data.matches[idx], ...updates };
+    recalcAll();
+    const updated = S.data.matches.find((m) => m.id === mid);
+    if (!S.viewMode) {
+      await DB.saveMatch(S.slug, S.name, updated, S.data);
+    }
+    return true;
+  }
+
   /* ═══════════════════════════════════════
      TRANSPARENT ELO BREAKDOWN MODAL
   ═══════════════════════════════════════ */
@@ -487,7 +500,7 @@
       <div class="bk-row"><span>Opponent Avg ELO</span><span class="bk-val">${bk.oppEloAvg}</span></div>
       <div class="bk-row"><span>Expected Win %</span><span class="bk-val">${bk.expectedPct}%</span></div>
       <div class="bk-row"><span>K-Factor (${bk.provReason})</span><span class="bk-val">K = ${bk.kEff}</span></div>
-      <div class="bk-row"><span>Base ELO Formula</span><span class="bk-val">${fmtDelta(bk.baseDelta)}</span></div>
+      <div class="bk-row"><span>Base Formula</span><span class="bk-val">K × (${bk.isWin ? '1' : '0'} − ${bk.expectedScore ?? `${bk.expectedPct}%`}) = ${fmtDelta(bk.baseDelta)}</span></div>
       ${bk.underdogBonus ? `<div class="bk-row"><span>🐶 Underdog Bonus</span><span class="bk-val">+${bk.underdogBonus}</span></div>` : ''}
       ${bk.streakBonus ? `<div class="bk-row"><span>🔥 Streak Bonus</span><span class="bk-val">+${bk.streakBonus}</span></div>` : ''}
       ${bk.nilBonus ? `<div class="bk-row"><span>💀 7-Nil Bonus</span><span class="bk-val">+${bk.nilBonus}</span></div>` : ''}
@@ -497,6 +510,190 @@
         <span class="bk-val" style="color:${bk.total >= 0 ? '#16a34a' : 'var(--danger)'}">${fmtDelta(bk.total)}</span>
       </div>`
     );
+  };
+
+  window._showMatchBreakdown = function (mid) {
+    const m = S.data.matches.find((x) => x.id === mid);
+    if (!m) return;
+    const players = [...m.team_a, ...m.team_b].map((pid) => {
+      const p = getP(pid);
+      const bk = m.elo_breakdown?.[pid];
+      const change = m.elo_changes?.[pid] ?? 0;
+      if (!p) return '';
+      if (!bk) {
+        return `<div class="bk-player"><strong>${esc(p.name)}</strong><div class="bk-row"><span>ELO change</span><span class="bk-val">${change > 0 ? '+' : ''}${change}</span></div><p style="font-size:.74rem;color:var(--txt3)">Detailed calculation is unavailable for this older match.</p></div>`;
+      }
+      const fmtDelta = (v) => `${v > 0 ? '+' : ''}${v}`;
+      return `<div class="bk-player">
+        <strong>${esc(p.name)} ${bk.isWin ? '· Win' : '· Loss'}</strong>
+        <div class="bk-row"><span>Rating before</span><span class="bk-val">${bk.playerEloBefore}</span></div>
+        <div class="bk-row"><span>Opponent average</span><span class="bk-val">${bk.oppEloAvg}</span></div>
+        <div class="bk-row"><span>Expected result</span><span class="bk-val">${bk.expectedPct}%</span></div>
+        <div class="bk-row"><span>K factor (${bk.provReason})</span><span class="bk-val">${bk.kEff}</span></div>
+        <div class="bk-row"><span>Base: K × (actual − expected)</span><span class="bk-val">${bk.kEff} × (${bk.isWin ? '1' : '0'} − ${bk.expectedScore ?? `${bk.expectedPct}%`}) = ${fmtDelta(bk.baseDelta)}</span></div>
+        ${bk.underdogBonus ? `<div class="bk-row"><span>Underdog bonus</span><span class="bk-val">+${bk.underdogBonus}</span></div>` : ''}
+        ${bk.streakBonus ? `<div class="bk-row"><span>Streak bonus</span><span class="bk-val">+${bk.streakBonus}</span></div>` : ''}
+        ${bk.nilBonus ? `<div class="bk-row"><span>7-Nil bonus</span><span class="bk-val">+${bk.nilBonus}</span></div>` : ''}
+        ${bk.marginDelta ? `<div class="bk-row"><span>Point margin</span><span class="bk-val">${fmtDelta(bk.marginDelta)}</span></div>` : ''}
+        <div class="bk-row"><strong>Net ELO change</strong><span class="bk-val">${fmtDelta(bk.total)}</span></div>
+      </div>`;
+    }).join('');
+    openModal(`🧮 Match ELO calculation · ${m.date}`, `<div class="bk-match">${players}</div>`);
+  };
+
+  window._editMatch = async function (mid) {
+    if (S.viewMode || !(await requireAdminPin('edit a match'))) return;
+    const match = S.data.matches.find((m) => m.id === mid);
+    if (!match) return;
+    if (match.tournament_id) {
+      toast('Edit tournament scores from the tournament bracket.');
+      return;
+    }
+
+    const option = (selectedId) => S.data.players
+      .map((p) => `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.name)}</option>`)
+      .join('');
+    const playerField = (label, id, selectedId) => `<div class="fg"><label for="${id}">${label}</label><select id="${id}"><option value="">— Select —</option>${option(selectedId)}</select></div>`;
+    const formatOptions = ['bo5', 'bo3', 'single'].map((format) => {
+      const label = format === 'single' ? 'Single Game' : format === 'bo5' ? 'Best of 5' : 'Best of 3';
+      return `<option value="${format}" ${match.format === format ? 'selected' : ''}>${label}</option>`;
+    }).join('');
+    const matchProfile = SquashSports.getProfile(S.data.settings, match.sport_id);
+    const teams = match.type === 'doubles'
+      ? `<div class="edit-team-grid">
+          <div class="team-box"><div class="team-lbl">Team A</div><div class="col">${playerField('A1', 'editPlayerA1', match.team_a[0])}${playerField('A2', 'editPlayerA2', match.team_a[1])}</div></div>
+          <div class="team-box"><div class="team-lbl">Team B</div><div class="col">${playerField('B1', 'editPlayerB1', match.team_b[0])}${playerField('B2', 'editPlayerB2', match.team_b[1])}</div></div>
+        </div>`
+      : `<div class="edit-team-grid">${playerField('Player A', 'editPlayerA1', match.team_a[0])}${playerField('Player B', 'editPlayerB1', match.team_b[0])}</div>`;
+    const quickScore = !match.games?.length;
+    const scoreFields = quickScore
+      ? `<div class="edit-team-grid">
+          <div class="fg"><label for="editScoreA">Team A wins</label><input id="editScoreA" type="number" min="0" max="5" value="${match.score_a}"></div>
+          <div class="fg"><label for="editScoreB">Team B wins</label><input id="editScoreB" type="number" min="0" max="5" value="${match.score_b}"></div>
+        </div>`
+      : `<div class="edit-game-list">${Array.from({ length: 5 }, (_, i) => {
+          const game = match.games[i] || {};
+          const shown = i < (match.format === 'bo5' ? 5 : match.format === 'single' ? 1 : 3);
+          const hasTiebreak = matchProfile.scoring.kind === 'sets';
+          return `<div class="edit-game-row ${hasTiebreak ? 'has-tiebreak' : ''}" data-edit-game="${i + 1}" ${shown ? '' : 'hidden'}>
+            <span>Game ${i + 1}</span><input aria-label="Game ${i + 1} team A score" id="editGameA${i + 1}" type="number" min="0" value="${game.a ?? ''}">
+            <span>–</span><input aria-label="Game ${i + 1} team B score" id="editGameB${i + 1}" type="number" min="0" value="${game.b ?? ''}">
+            ${hasTiebreak ? `<input aria-label="Game ${i + 1} tiebreak team A score" id="editTbA${i + 1}" type="number" min="0" placeholder="TB A" value="${game.tiebreak_a ?? ''}">
+            <input aria-label="Game ${i + 1} tiebreak team B score" id="editTbB${i + 1}" type="number" min="0" placeholder="TB B" value="${game.tiebreak_b ?? ''}">` : ''}
+          </div>`;
+        }).join('')}</div>`;
+    openModal('Edit recorded match', `<div class="match-edit-form">
+      <p class="edit-hint">${match.type === 'doubles' ? 'Doubles' : 'Singles'} · ${esc(matchProfile.name)}${quickScore ? ' · Quick score' : ' · Detailed score'}</p>
+      <div class="fg"><label for="editMatchDate">Date</label><input id="editMatchDate" type="date" value="${esc(match.date)}"></div>
+      <div class="fg"><label for="editMatchFormat">Format</label><select id="editMatchFormat">${formatOptions}</select></div>
+      ${teams}
+      <div class="slabel">Score</div>${scoreFields}
+      <p class="edit-hint">Saving recalculates ratings for this and later matches.</p>
+      <div id="editMatchError" class="edit-error" role="alert"></div>
+      <div class="row"><button class="btn btn-p" id="btnSaveMatchEdit">Save changes</button><button class="btn btn-ghost" id="btnCancelMatchEdit">Cancel</button></div>
+    </div>`);
+
+    const formatSelect = document.getElementById('editMatchFormat');
+    if (!quickScore) formatSelect.addEventListener('change', () => {
+      const maxGames = formatSelect.value === 'bo5' ? 5 : formatSelect.value === 'single' ? 1 : 3;
+      document.querySelectorAll('.edit-game-row').forEach((row) => {
+        row.hidden = Number(row.dataset.editGame) > maxGames;
+      });
+    });
+    document.getElementById('btnCancelMatchEdit').addEventListener('click', closeModal);
+    document.getElementById('btnSaveMatchEdit').addEventListener('click', async () => {
+      const errorEl = document.getElementById('editMatchError');
+      const fail = (message) => { errorEl.textContent = message; };
+      const format = formatSelect.value;
+      const winTarget = format === 'bo5' ? 3 : format === 'bo3' ? 2 : 1;
+      const teamA = match.type === 'doubles'
+        ? ['editPlayerA1', 'editPlayerA2'].map((id) => document.getElementById(id).value)
+        : [document.getElementById('editPlayerA1').value];
+      const teamB = match.type === 'doubles'
+        ? ['editPlayerB1', 'editPlayerB2'].map((id) => document.getElementById(id).value)
+        : [document.getElementById('editPlayerB1').value];
+      if ([...teamA, ...teamB].some((id) => !id)) return fail('Select every player.');
+      if (new Set([...teamA, ...teamB]).size !== teamA.length + teamB.length) return fail('Each player must be unique.');
+      const date = document.getElementById('editMatchDate').value;
+      if (!date) return fail('Choose a match date.');
+
+      let games = [], scoreA = 0, scoreB = 0;
+      if (quickScore) {
+        scoreA = Number(document.getElementById('editScoreA').value);
+        scoreB = Number(document.getElementById('editScoreB').value);
+        if (!Number.isInteger(scoreA) || !Number.isInteger(scoreB) || scoreA < 0 || scoreB < 0 ||
+            (scoreA !== winTarget && scoreB !== winTarget) || scoreA === scoreB) {
+          return fail(`A quick score must show a winner reaching ${winTarget}.`);
+        }
+      } else {
+        const profile = SquashSports.getProfile(S.data.settings, match.sport_id);
+        const maxGames = format === 'bo5' ? 5 : format === 'single' ? 1 : 3;
+        for (let i = 1; i <= maxGames; i++) {
+          const aText = document.getElementById(`editGameA${i}`).value;
+          const bText = document.getElementById(`editGameB${i}`).value;
+          if (!aText && !bText) {
+            if (i <= winTarget) return fail(`Fill in at least ${winTarget} game scores.`);
+            break;
+          }
+          if (!aText || !bText) return fail(`Enter both scores for game ${i}.`);
+          const a = Number(aText), b = Number(bText);
+          if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0) return fail(`Game ${i} scores must be whole numbers.`);
+          let gameWinner;
+          const game = { a, b };
+          if (profile.scoring.kind === 'sets') {
+            const tbA = document.getElementById(`editTbA${i}`).value;
+            const tbB = document.getElementById(`editTbB${i}`).value;
+            const tiebreakA = tbA === '' ? undefined : Number(tbA);
+            const tiebreakB = tbB === '' ? undefined : Number(tbB);
+            const needsTiebreak = Math.max(a, b) === profile.scoring.tiebreakAt + 1 &&
+              Math.min(a, b) === profile.scoring.tiebreakAt;
+            if (!needsTiebreak && (tbA !== '' || tbB !== '')) {
+              return fail(`Game ${i} does not need a tiebreak score.`);
+            }
+            gameWinner = SquashSports.setWinner(a, b, tiebreakA, tiebreakB, profile.scoring);
+            if (!gameWinner) return fail(`Game ${i} needs a valid set score and tiebreak, if required.`);
+            if (Number.isInteger(tiebreakA) && Number.isInteger(tiebreakB)) {
+              game.tiebreak_a = tiebreakA;
+              game.tiebreak_b = tiebreakB;
+            }
+          } else {
+            if (!SquashSports.isWinningRallyGame(a, b, profile.scoring)) return fail(`Game ${i} score is not valid for ${profile.name}.`);
+            gameWinner = a > b ? 'a' : 'b';
+          }
+          games.push(game);
+          if (gameWinner === 'a') scoreA++;
+          else scoreB++;
+          if (scoreA === winTarget || scoreB === winTarget) {
+            const laterScores = Array.from({ length: maxGames - i }, (_, j) => i + j + 1)
+              .some((n) => document.getElementById(`editGameA${n}`).value || document.getElementById(`editGameB${n}`).value);
+            if (laterScores) return fail('Remove scores entered after the match was decided.');
+            break;
+          }
+        }
+        if (scoreA !== winTarget && scoreB !== winTarget) return fail(`The winner must reach ${winTarget} games.`);
+      }
+
+      if (!confirm('Save these changes and recalculate ELO for later matches?')) return;
+      try {
+        const saved = await updateMatch(mid, {
+          date,
+          format,
+          team_a: teamA,
+          team_b: teamB,
+          games,
+          score_a: scoreA,
+          score_b: scoreB,
+        });
+        if (!saved) return;
+        closeModal();
+        refreshAll();
+        toast('Match updated and ratings recalculated.');
+      } catch (err) {
+        closeModal();
+        refreshAll();
+        toast('⚠️ Match saved locally; cloud sync issue: ' + err.message);
+      }
+    });
   };
 
   /* ═══════════════════════════════════════
@@ -925,7 +1122,7 @@
     empty.style.display = 'none'; wrap.style.display = 'block';
     const confCnt = confirmedMatches().length;
     const pendCnt = pendingMatches().length;
-    cntEl.textContent = `${confCnt} confirmed match${confCnt !== 1 ? 'es' : ''}${pendCnt ? ` · ${pendCnt} pending confirmation` : ''} (tap any ELO Δ for math breakdown).`;
+    cntEl.textContent = `${confCnt} confirmed match${confCnt !== 1 ? 'es' : ''}${pendCnt ? ` · ${pendCnt} pending confirmation` : ''} (tap an ELO change or Calc to see its calculation).`;
 
     tbody.innerHTML = [...matches]
       .reverse()
@@ -970,7 +1167,9 @@
 
         const acts = S.viewMode
           ? ''
-          : `<div class="row" style="gap:4px;flex-wrap:nowrap;">
+          : `<div class="row match-actions" style="gap:4px;flex-wrap:nowrap;">
+              <button class="btn btn-ghost btn-xs" onclick="window._showMatchBreakdown('${m.id}')" title="Show ELO calculation for every player">Calc</button>
+              ${m.tournament_id ? '' : `<button class="btn btn-o btn-xs" onclick="window._editMatch('${m.id}')" title="Edit match and recalculate later ratings">Edit</button>`}
               ${m.status === 'pending' ? `<button class="btn btn-p btn-xs" onclick="window._confirmMatch('${m.id}')">✓</button>` : ''}
               <button class="btn btn-wa btn-xs" onclick="window._waShareMatch('${m.id}')" title="Share on WhatsApp">💬</button>
               <button class="btn btn-danger btn-xs" onclick="window._delMatch('${m.id}')">Del</button>
@@ -2029,7 +2228,7 @@
     // Export / Import / Reset / Delete Group
     document.getElementById('btnExport').addEventListener('click', () => {
       const b = new Blob([JSON.stringify(S.data, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `racket-elo-${S.slug}.json`; a.click();
+      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `tacticore-${S.slug}.json`; a.click();
     });
     document.getElementById('btnImport').addEventListener('click', () => { if (!S.viewMode) document.getElementById('importFile').click(); });
     document.getElementById('importFile').addEventListener('change', function (e) {
