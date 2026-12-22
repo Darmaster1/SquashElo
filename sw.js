@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tacticore-v4';
+const CACHE_NAME = 'tacticore-v5';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -54,15 +54,22 @@ self.addEventListener('fetch', (event) => {
   // falling back to cache when offline on court.
   event.respondWith(
     fetch(request)
-      .then((res) => {
-        if (res && res.status === 200) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+      .then(async (response) => {
+        if (response && response.status === 200) {
+          await caches.open(CACHE_NAME)
+            .then((cache) => cache.put(request, response.clone()))
+            .catch((error) => console.warn('Could not update the offline cache:', error));
         }
-        return res;
+        return response;
       })
-      .catch(() =>
-        caches.match(request).then((cached) => cached || caches.match('./index.html'))
-      )
+      .catch(async (error) => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        if (request.mode === 'navigate') {
+          const shell = await caches.match('./index.html');
+          if (shell) return shell;
+        }
+        throw error;
+      })
   );
 });

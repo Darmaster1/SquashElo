@@ -961,11 +961,17 @@
 
   function renderGameInputs() {
     const entryMode = document.querySelector('#entryModeToggle .tgl-btn.on')?.dataset.em || 'quick';
+    const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
     const isDbl = document.querySelector('#typeToggle .tgl-btn.on').dataset.t === 'doubles';
     const pfx = isDbl ? 'd' : 's';
     const qWrap = document.getElementById(isDbl ? 'dQuickWrap' : 'sQuickWrap');
     const gWrap = document.getElementById(isDbl ? 'dGames' : 'sGames');
     const lbl = document.getElementById(isDbl ? 'dScoreLbl' : 'sScoreLbl');
+    const pointsInput = document.getElementById('matchPointsToWin');
+    const pointsControl = document.querySelector('.match-points-control');
+    const usesRallyScoring = profile.scoring.kind === 'rally-points';
+    if (pointsControl) pointsControl.style.display = usesRallyScoring ? '' : 'none';
+    if (pointsInput) pointsInput.disabled = !usesRallyScoring || entryMode !== 'detailed';
 
     if (entryMode === 'quick') {
       if (lbl) lbl.textContent = 'Quick Final Score (under 15s)';
@@ -975,7 +981,10 @@
       return;
     }
 
-    const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
+    const selectedPoints = Number(pointsInput?.value);
+    const scoring = profile.scoring.kind === 'rally-points' && Number.isInteger(selectedPoints)
+      ? { ...profile.scoring, pointsToWin: selectedPoints }
+      : profile.scoring;
     qWrap.style.display = 'none';
     gWrap.style.display = '';
 
@@ -1002,14 +1011,14 @@
         </div>`;
       }
     } else {
-      if (lbl) lbl.textContent = `Point-by-point scores (${profile.scoring.pointsToWin} to win; win by ${profile.scoring.winBy}${profile.scoring.cap ? `, cap ${profile.scoring.cap}` : ''})`;
+      if (lbl) lbl.textContent = `Point-by-point scores (${scoring.pointsToWin} to win; win by ${scoring.winBy}${scoring.cap ? `, cap ${scoring.cap}` : ''})`;
       for (let i = 1; i <= max; i++) {
         html += `<div class="gbox" id="gbox_${pfx}_${i}">
           <div class="gbox-lbl">Game ${i}</div>
           <div class="gscore">
-            <input type="number" id="${pfx}_g${i}_a" min="0" ${profile.scoring.cap ? `max="${profile.scoring.cap}"` : ''} placeholder="A" oninput="window._sc('${pfx}',${i})"/>
+            <input type="number" id="${pfx}_g${i}_a" min="0" ${scoring.cap ? `max="${scoring.cap}"` : ''} placeholder="A" oninput="window._sc('${pfx}',${i})"/>
             <span class="gsep">–</span>
-            <input type="number" id="${pfx}_g${i}_b" min="0" ${profile.scoring.cap ? `max="${profile.scoring.cap}"` : ''} placeholder="B" oninput="window._sc('${pfx}',${i})"/>
+            <input type="number" id="${pfx}_g${i}_b" min="0" ${scoring.cap ? `max="${scoring.cap}"` : ''} placeholder="B" oninput="window._sc('${pfx}',${i})"/>
           </div>
           ${profile.bonuses.sevenNil ? '<div class="nil-hint">💀 7-Nil!</div>' : ''}
         </div>`;
@@ -1038,7 +1047,11 @@
     const box = document.getElementById(`gbox_${pfx}_${i}`); if (!box) return;
     box.classList.remove('valid', 'nil-win');
     const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
-    if (SquashSports.isWinningRallyGame(a, b, profile.scoring)) {
+    const selectedPoints = Number(document.getElementById('matchPointsToWin')?.value);
+    const scoring = profile.scoring.kind === 'rally-points' && Number.isInteger(selectedPoints)
+      ? { ...profile.scoring, pointsToWin: selectedPoints }
+      : profile.scoring;
+    if (SquashSports.isWinningRallyGame(a, b, scoring)) {
       if (profile.bonuses.sevenNil && ((a === 7 && b === 0) || (b === 7 && a === 0))) box.classList.add('nil-win');
       else box.classList.add('valid');
     }
@@ -1841,6 +1854,7 @@
   }
 
   function switchPage(pg) {
+    if (document.querySelector('.pg.on')?.id !== `pg-${pg}`) window.scrollTo(0, 0);
     if (pg === 'play' && S.viewMode && activePlaySec === 'record') {
       activePlaySec = 'matchups';
     }
@@ -1903,13 +1917,23 @@
           }),
         ]);
       } catch (error) {
-        console.error('Could not load shared group:', error);
-        showGroupLoadError();
-        return;
+        const hasLocalSnapshot = Boolean(localStorage.getItem(`sq_elo_${slug}`));
+        if (error.message === 'Cloud group load timed out' && hasLocalSnapshot && !S.viewMode) {
+          loaded = {
+            source: 'local',
+            exists: true,
+            data: DB.loadLocalSnapshot(slug),
+            offlineFallback: true,
+          };
+        } else {
+          console.error('Could not load shared group:', error);
+          showGroupLoadError();
+          return;
+        }
       } finally {
         clearTimeout(timeoutId);
       }
-      if (loaded.offlineFallback && S.viewMode) {
+      if (loaded.offlineFallback && (S.viewMode || !loaded.exists)) {
         showGroupLoadError();
         return;
       }
@@ -1933,6 +1957,9 @@
       ? activeSportPreference
       : S.data.settings.active_sport;
     renderSportSwitcher();
+    const activeScoring = SquashSports.getProfile(S.data.settings, S.activeSport).scoring;
+    document.querySelector('.match-points-control').style.display = activeScoring.kind === 'rally-points' ? '' : 'none';
+    document.getElementById('matchPointsToWin').value = activeScoring.pointsToWin || '';
     const initialFormat = SquashSports.getProfile(S.data.settings, S.activeSport).defaultFormat;
     document.querySelectorAll('#fmtToggle .tgl-btn').forEach((button) => {
       button.classList.toggle('on', button.dataset.f === initialFormat);
@@ -2170,6 +2197,9 @@
     document.getElementById('activeSportSelect')?.addEventListener('change', (event) => {
       S.activeSport = event.target.value;
       localStorage.setItem(`sq_elo_active_sport_${S.slug}`, S.activeSport);
+      const activeScoring = SquashSports.getProfile(S.data.settings, S.activeSport).scoring;
+      document.querySelector('.match-points-control').style.display = activeScoring.kind === 'rally-points' ? '' : 'none';
+      document.getElementById('matchPointsToWin').value = activeScoring.pointsToWin || '';
       lastMuSuggestions = [];
       quickScoreChoice = null;
       renderSportSwitcher();
@@ -2181,6 +2211,22 @@
       });
       renderGameInputs();
       refreshAll();
+    });
+
+    document.getElementById('matchPointsToWin')?.addEventListener('input', () => {
+      if (document.querySelector('#entryModeToggle .tgl-btn.on')?.dataset.em !== 'detailed') return;
+      const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
+      if (profile.scoring.kind !== 'rally-points') return;
+      const value = Number(document.getElementById('matchPointsToWin').value);
+      const isDoubles = document.querySelector('#typeToggle .tgl-btn.on')?.dataset.t === 'doubles';
+      const scoreLabel = document.getElementById(isDoubles ? 'dScoreLbl' : 'sScoreLbl');
+      if (scoreLabel && Number.isInteger(value) && value > 0) {
+        scoreLabel.textContent = `Point-by-point scores (${value} to win; win by ${profile.scoring.winBy}${profile.scoring.cap ? `, cap ${profile.scoring.cap}` : ''})`;
+      }
+      const pfx = isDoubles ? 'd' : 's';
+      const fmt = document.querySelector('#fmtToggle .tgl-btn.on')?.dataset.f;
+      const maxGames = fmt === 'bo5' ? 5 : fmt === 'bo3' ? 3 : 1;
+      for (let i = 1; i <= maxGames; i++) window._sc(pfx, i);
     });
 
     document.getElementById('btnOpenSettings')?.addEventListener('click', openGroupSettingsModal);
@@ -2285,6 +2331,14 @@
         sb = quickScoreChoice.sb;
       } else {
         const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
+        const selectedPoints = Number(document.getElementById('matchPointsToWin')?.value);
+        if (profile.scoring.kind === 'rally-points' && (!Number.isInteger(selectedPoints) || selectedPoints < 1 || selectedPoints > 99 || (profile.scoring.cap && selectedPoints > profile.scoring.cap))) {
+          res.innerHTML = `<p style="color:var(--danger);margin-top:10px">Choose a whole number of points between 1 and ${profile.scoring.cap || 99}.</p>`;
+          return;
+        }
+        const scoring = profile.scoring.kind === 'rally-points' && Number.isInteger(selectedPoints)
+          ? { ...profile.scoring, pointsToWin: selectedPoints }
+          : profile.scoring;
         const maxG = fmt === 'bo5' ? 5 : fmt === 'bo3' ? 3 : 1;
         const winTarget = fmt === 'bo5' ? 3 : fmt === 'bo3' ? 2 : 1;
         for (let i = 1; i <= maxG; i++) {
@@ -2314,11 +2368,11 @@
             if (setWinner === 'a') sa++;
             else sb++;
           } else {
-            if (!SquashSports.isWinningRallyGame(av, bv, profile.scoring)) {
-              res.innerHTML = `<p style="color:var(--danger);margin-top:10px">Game ${i} must reach ${profile.scoring.pointsToWin} and be won by ${profile.scoring.winBy}${profile.scoring.cap ? ` (maximum ${profile.scoring.cap})` : ''}.</p>`;
+            if (!SquashSports.isWinningRallyGame(av, bv, scoring)) {
+              res.innerHTML = `<p style="color:var(--danger);margin-top:10px">Game ${i} must reach ${scoring.pointsToWin} and be won by ${scoring.winBy}${scoring.cap ? ` (maximum ${scoring.cap})` : ''}.</p>`;
               return;
             }
-            games.push({ a: av, b: bv });
+            games.push({ a: av, b: bv, points_to_win: scoring.pointsToWin });
             if (av > bv) sa++;
             else sb++;
           }
@@ -2338,7 +2392,18 @@
         }
       }
 
-      const match = await recordMatch({ date, type: isDbl ? 'doubles' : 'singles', sport_id: S.activeSport, format: fmt, team_a, team_b, games, score_a: sa, score_b: sb });
+      const match = await recordMatch({
+        date,
+        type: isDbl ? 'doubles' : 'singles',
+        sport_id: S.activeSport,
+        format: fmt,
+        team_a,
+        team_b,
+        games,
+        points_to_win: entryMode === 'detailed' ? Number(document.getElementById('matchPointsToWin')?.value) : undefined,
+        score_a: sa,
+        score_b: sb,
+      });
       if (match.status === 'confirmed') rotateMuWaitlist(match);
       quickScoreChoice = null;
       renderGameInputs();

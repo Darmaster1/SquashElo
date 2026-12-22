@@ -39,7 +39,8 @@ body{font-family:var(--sans);background:var(--bg);color:var(--txt);line-height:1
 .bnav-btn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:9px 4px 8px;gap:3px;border:none;background:none;cursor:pointer;font-family:var(--sans);color:var(--txt3);transition:color var(--ease);}
 .bnav-btn.on{color:var(--court-mid);}
 .bnav-ico{font-size:1.3rem;line-height:1;}
-.bnav-lbl{font-size:.55rem;font-weight:700;letter-spacing:.3px;text-transform:uppercase;}
+.bnav-lbl{font-size:.62rem;font-weight:700;letter-spacing:.3px;text-transform:uppercase;}
+.bnav-btn:focus-visible{outline:2px solid var(--court-mid);outline-offset:-3px;border-radius:12px;}
 
 /* ── BANNERS ── */
 .view-banner{background:#fffbeb;border-bottom:1px solid #f0d070;color:#7a5c00;text-align:center;padding:6px;font-size:.76rem;font-weight:500;}
@@ -101,6 +102,8 @@ body{font-family:var(--sans);background:var(--bg);color:var(--txt);line-height:1
 /* ── CARDS ── */
 .card{background:var(--sur);border:1px solid var(--bdr);border-radius:var(--r);padding:16px;box-shadow:var(--sh-sm);margin-bottom:12px;}
 .card-title{font-weight:700;font-size:.88rem;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.match-points-control{max-width:220px;margin:0 0 14px;}
+.match-points-hint{font-size:.7rem;color:var(--txt3);}
 
 /* ── FORMS ── */
 .fg{display:flex;flex-direction:column;gap:5px;}
@@ -516,7 +519,7 @@ tbody tr:hover td{background:#fafffe;}
   .hdr-in>.sport-switcher{grid-area:sport;margin:0;color:rgba(255,255,255,.8);gap:6px;font-size:.66rem;}
   .hdr-in>.sport-switcher select{min-width:0;width:auto;max-width:155px;padding:6px 26px 6px 8px;border-color:rgba(255,255,255,.25);background:rgba(255,255,255,.12);color:#fff;font-size:.76rem;}
   .hdr-in>.sport-switcher select option{color:var(--txt);}
-  .bnav{display:block;position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 34px);left:12px;right:12px;border:1px solid var(--bdr);border-radius:16px;box-shadow:0 6px 24px rgba(17,28,23,.18);padding:0;}
+  .bnav{display:block;position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);left:12px;right:12px;border:1px solid var(--bdr);border-radius:16px;box-shadow:0 6px 24px rgba(17,28,23,.18);padding:0;}
   .bnav-in{max-width:470px;}
   .bnav-btn{min-height:58px;padding:9px 4px 8px;}
   .main{padding:12px 11px calc(112px + env(safe-area-inset-bottom,0px));}

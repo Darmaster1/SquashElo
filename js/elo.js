@@ -108,6 +108,10 @@
     const mtype = raw.type;
     const sportId = defaultSport(raw.sport_id);
     const sportProfile = global.SquashSports.getProfile(settings, sportId);
+    const pointsToWin = raw.points_to_win || (raw.games || []).find((game) => Number.isInteger(game.points_to_win))?.points_to_win;
+    const scoring = sportProfile.scoring.kind === 'rally-points' && Number.isInteger(pointsToWin)
+      ? { ...sportProfile.scoring, pointsToWin }
+      : sportProfile.scoring;
     const sportBonuses = sportProfile.bonuses || {};
     const ek = typeKey(mtype);
     const provEnabled = settings.provisional_enabled !== false;
@@ -121,7 +125,8 @@
       format: raw.format,
       team_a: [...raw.team_a],
       team_b: [...raw.team_b],
-      games: (raw.games || []).map((g) => ({ ...g })),
+      games: (raw.games || []).map((g) => ({ ...g, ...(Number.isInteger(pointsToWin) ? { points_to_win: pointsToWin } : {}) })),
+      points_to_win: scoring.kind === 'rally-points' ? scoring.pointsToWin : undefined,
       score_a: raw.score_a,
       score_b: raw.score_b,
       winner: raw.score_a > raw.score_b ? 'a' : 'b',

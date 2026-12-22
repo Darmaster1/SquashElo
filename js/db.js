@@ -22,6 +22,7 @@
 
   let _client = null;
   let _realtimeChannel = null;
+  let _clientLibraryPromise = null;
 
   function cfg() {
     return global.SQUASH_CONFIG || {};
@@ -44,7 +45,29 @@
     );
   }
 
+  function waitForClientLibrary() {
+    if (!hasCloudConfig() || global.supabase) return Promise.resolve();
+    const script = document.querySelector('script[data-supabase-client]');
+    if (!script) return Promise.resolve();
+    if (!_clientLibraryPromise) {
+      _clientLibraryPromise = new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          resolve();
+        };
+        const timeoutId = setTimeout(finish, 4000);
+        script.addEventListener('load', finish, { once: true });
+        script.addEventListener('error', finish, { once: true });
+      });
+    }
+    return _clientLibraryPromise;
+  }
+
   async function checkCloudSetup() {
+    await waitForClientLibrary();
     if (!hasCloudConfig()) {
       return { mode: 'local', ok: true, message: 'Cloud is not configured; groups will be saved on this device.' };
     }
@@ -136,9 +159,15 @@
 
   /* ── Cloud Fetch & Hydrate ── */
   async function loadGroup(slug) {
+    await waitForClientLibrary();
     const sb = getClient();
     if (!sb) {
-      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug) };
+      return {
+        source: 'local',
+        exists: Boolean(localStorage.getItem(storeKey(slug))),
+        data: loadLocalSnapshot(slug),
+        offlineFallback: hasCloudConfig(),
+      };
     }
 
     try {
@@ -150,34 +179,49 @@
       }
     } catch (error) {
       console.warn('Supabase group membership failed, using offline cache:', error.message);
-      return { source: 'local', exists: true, data: loadLocalSnapshot(slug), offlineFallback: true };
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
     }
 
-    const { data: grp, error: gErr } = await sb
-      .from('groups')
-      .select('*')
-      .eq('slug', slug)
-      .maybeSingle();
-
-    if (gErr) {
-      console.warn('Supabase group load failed, using offline cache:', gErr.message);
-      return { source: 'local', exists: true, data: loadLocalSnapshot(slug), offlineFallback: true };
+    let grp, gErr;
+    try {
+      ({ data: grp, error: gErr } = await sb
+        .from('groups')
+        .select('*')
+        .eq('slug', slug)
+        .maybeSingle());
+    } catch (error) {
+      console.warn('Supabase group request failed, using offline cache:', error.message);
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
     }
 
-    if (!grp) {
+    if (!grp && !gErr) {
       // Group doesn't exist in cloud yet; check if there's local data we can show
       const local = loadLocalSnapshot(slug);
       return { source: 'cloud', exists: false, data: local };
     }
 
-    const [pRes, mRes, tRes, payRes] = await Promise.all([
-      sb.from('players').select('*').eq('group_slug', slug).order('created_at', { ascending: true }),
-      sb.from('matches').select('*').eq('group_slug', slug).order('date', { ascending: true }).order('created_at', { ascending: true }),
-      sb.from('tournaments').select('*').eq('group_slug', slug).order('created_at', { ascending: false }),
-      sb.from('payments').select('*').eq('group_slug', slug).order('created_at', { ascending: false }),
-    ]);
+    if (gErr) {
+      console.warn('Supabase group load failed, using offline cache:', gErr.message);
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
+    }
+
+    let pRes, mRes, tRes, payRes;
+    try {
+      [pRes, mRes, tRes, payRes] = await Promise.all([
+        sb.from('players').select('*').eq('group_slug', slug).order('created_at', { ascending: true }),
+        sb.from('matches').select('*').eq('group_slug', slug).order('date', { ascending: true }).order('created_at', { ascending: true }),
+        sb.from('tournaments').select('*').eq('group_slug', slug).order('created_at', { ascending: false }),
+        sb.from('payments').select('*').eq('group_slug', slug).order('created_at', { ascending: false }),
+      ]);
+    } catch (error) {
+      console.warn('Supabase group data request failed, using offline cache:', error.message);
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
+    }
     const queryError = [pRes.error, mRes.error, tRes.error, payRes.error].find(Boolean);
-    if (queryError) throw new Error(`Could not load group data: ${queryError.message}`);
+    if (queryError) {
+      console.warn('Supabase group data load failed, using offline cache:', queryError.message);
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
+    }
 
     const tournaments = (tRes.data || []).map((t) => ({
       id: t.id,
@@ -210,6 +254,7 @@
   }
 
   async function createGroup(slug, name, adminPin = '') {
+    await waitForClientLibrary();
     const admin_pin_hash = adminPin ? await sha256Hex(adminPin) : null;
     const initial = {
       name,
