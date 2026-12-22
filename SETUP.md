@@ -59,3 +59,27 @@ Even before setting up Supabase or Razorpay, opening `index.html` over a local s
 2. Open the deployed URL on Android Chrome or iOS Safari:
    - **Android Chrome:** Tap the **"Install App"** banner or menu → **Add to Home screen**.
    - **iOS Safari:** Tap **Share** → **Add to Home Screen**.
+
+## 4. Prepare an Android App for Google Play
+
+The website is a PWA; Google Play needs an Android package. A **Trusted Web Activity (TWA)** wraps the hosted PWA and verifies ownership of its domain with Digital Asset Links. The Android package ID selected for Tacticore is `com.tacticore.app`.
+
+1. Deploy and test the PWA at `https://tacticore-racket.netlify.app/`. Its manifest must be publicly reachable at `https://tacticore-racket.netlify.app/manifest.json`.
+2. On a build machine, install Node.js 18+ and Android build tools with a supported JDK (17+). This project currently contains no Android project, and Java 8 alone is not sufficient for the Android build.
+3. Generate the Android TWA project from the hosted manifest:
+   ```powershell
+   npx --yes @bubblewrap/cli init --manifest=https://tacticore-racket.netlify.app/manifest.json --directory=play-store
+   ```
+   Confirm the app name **Tacticore**, package ID `com.tacticore.app`, start URL, scope, and theme during setup. Ensure the generated Android project targets **API 36 or later** before building.
+4. Build and test the signed Android App Bundle:
+   ```powershell
+   Push-Location play-store
+   npx --yes @bubblewrap/cli build
+   Pop-Location
+   ```
+   The generated `.aab` is the Play Console upload artifact. Keep the signing keystore and passwords private, back them up securely, and never commit them.
+5. After configuring Play App Signing, get the **app-signing** SHA-256 certificate fingerprint from Play Console and publish the resulting Digital Asset Links JSON at `https://tacticore-racket.netlify.app/.well-known/assetlinks.json`. Use the app-signing fingerprint (not just the upload-key fingerprint), then verify the TWA opens without browser chrome.
+6. Complete the Play Console listing and policy declarations before release: provide a privacy-policy URL and support contact, accurate Data safety and content-rating answers, store graphics/screenshots, and any required app-access instructions. Review Play payments rules for the club-fee and tournament-payment features before enabling them in a Play build.
+7. New personal Play developer accounts created after 2023-11-13 must complete the required closed test (at least 12 opted-in testers continuously for 14 days) before requesting production access.
+
+References: [Bubblewrap TWA setup](https://github.com/GoogleChromeLabs/bubblewrap/tree/main/packages/cli), [Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk), and [closed-testing requirements](https://support.google.com/googleplay/android-developer/answer/14151465).

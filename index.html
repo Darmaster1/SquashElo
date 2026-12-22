@@ -35,8 +35,7 @@
     <nav><ul class="nav" id="navTabs">
       <li><button data-pg="home" class="on">Home</button></li>
       <li><button data-pg="play">Play</button></li>
-      <li><button data-pg="stats">Stats</button></li>
-      <li><button data-pg="legends">Legends</button></li>
+      <li><button data-pg="more">More</button></li>
     </ul></nav>
   </div>
 </header>
@@ -46,8 +45,7 @@
   <div class="bnav-in">
     <button class="bnav-btn on" data-pg="home"><span class="bnav-ico">🏠</span><span class="bnav-lbl">Home</span></button>
     <button class="bnav-btn" data-pg="play"><span class="bnav-ico">🎾</span><span class="bnav-lbl">Play</span></button>
-    <button class="bnav-btn" data-pg="stats"><span class="bnav-ico">📊</span><span class="bnav-lbl">Stats</span></button>
-    <button class="bnav-btn" data-pg="legends"><span class="bnav-ico">🏆</span><span class="bnav-lbl">Legends</span></button>
+    <button class="bnav-btn" data-pg="more"><span class="bnav-ico">☰</span><span class="bnav-lbl">More</span></button>
   </div>
 </nav>
 
@@ -94,10 +92,6 @@
   <div class="card" id="addPlayerCard">
     <div class="card-title">
       <span>Add Player</span>
-      <div class="row" style="gap:6px;">
-        <button class="btn btn-ghost btn-xs" id="btnOpenSettings">⚙️ Settings</button>
-        <button class="btn btn-o btn-xs" id="btnOpenPayments">💳 Club Fees</button>
-      </div>
     </div>
     <div class="row ae">
       <div class="fg" style="flex:2;min-width:170px;"><label for="newPlayerName">Name</label><input type="text" id="newPlayerName" placeholder="Enter name…" maxlength="40"/></div>
@@ -131,16 +125,6 @@
     <div class="empty" id="emptyLb" style="display:none"><div class="empty-ico">🏆</div><p class="empty-txt">No players yet.</p></div>
   </div>
 
-  <div class="share-bar" id="shareBar" style="margin-top:14px;"></div>
-  <div class="data-acts" id="dataActs">
-    <button class="btn btn-ghost btn-sm" id="btnExport">Export JSON</button>
-    <button class="btn btn-ghost btn-sm" id="btnImport">Import JSON</button>
-    <input type="file" id="importFile" accept=".json" style="display:none"/>
-    <div class="spacer"></div>
-    <button class="btn btn-ghost btn-sm" id="btnSwitch">← Switch</button>
-    <button class="btn btn-danger btn-sm" id="btnReset">Reset</button>
-    <button class="btn btn-danger btn-sm" id="btnDelGroup">Delete</button>
-  </div>
 </section>
 
 <!-- ── PLAY: Record + Matchups + Sessions + Tournaments ── -->
@@ -157,10 +141,6 @@
     <div class="card">
       <div class="card-title">
         <span>Record Match</span>
-        <div class="tgl" id="entryModeToggle">
-          <button class="tgl-btn on" data-em="quick">⚡ Quick Score</button>
-          <button class="tgl-btn" data-em="detailed">🎯 Point-by-Point</button>
-        </div>
       </div>
       <div class="row" style="gap:16px;margin-bottom:14px;">
         <div>
@@ -182,7 +162,11 @@
       <div class="match-points-control fg">
         <label for="matchPointsToWin">Points to win a game (this match)</label>
         <input type="number" id="matchPointsToWin" min="1" max="99" step="1" inputmode="numeric"/>
-        <small class="match-points-hint">Available in Point-by-Point mode.</small>
+        <small class="match-points-hint">Used when entering game scores.</small>
+      </div>
+      <div class="score-entry-choice">
+        <button class="btn btn-ghost btn-sm" id="btnToggleScoreMemory" type="button" aria-pressed="false">I don't remember the exact scores</button>
+        <small id="scoreEntryHint">Enter the score for each game. Need a quicker option? You can record just who won.</small>
       </div>
 
       <div id="singlesForm">
@@ -191,7 +175,7 @@
           <div class="fg"><label for="sPA">Player A</label><select id="sPA"><option value="">— Select —</option></select></div>
           <div class="fg"><label for="sPB">Player B</label><select id="sPB"><option value="">— Select —</option></select></div>
         </div>
-        <div class="slabel" id="sScoreLbl">Quick Final Score</div>
+        <div class="slabel" id="sScoreLbl">Game Scores</div>
         <div id="sQuickWrap"></div>
         <div class="game-grid" id="sGames" style="display:none"></div>
       </div>
@@ -214,7 +198,7 @@
             </div>
           </div>
         </div>
-        <div class="slabel" id="dScoreLbl">Quick Final Score</div>
+        <div class="slabel" id="dScoreLbl">Game Scores</div>
         <div id="dQuickWrap"></div>
         <div class="game-grid" id="dGames" style="display:none"></div>
       </div>
@@ -352,6 +336,48 @@
     <div class="card"><div class="card-title">🤝 Doubles Partnerships</div><div id="pshipsWrap"></div></div>
     <div class="card"><div class="card-title">Toughest Opponents</div><div id="bestAgainstWrap"></div></div>
   </div>
+</section>
+
+<!-- ── MORE: Insights, Legends, and group tools ── -->
+<section class="pg" id="pg-more" style="display:none">
+  <div class="card">
+    <div class="card-title">Explore</div>
+    <div class="more-actions">
+      <button class="more-action" data-more-page="stats">
+        <span class="more-action-icon">📊</span>
+        <span><strong>Stats &amp; Match History</strong><small>Results, rivalries, trends, and analytics</small></span>
+        <span class="more-action-arrow">›</span>
+      </button>
+      <button class="more-action" data-more-page="legends">
+        <span class="more-action-icon">🏆</span>
+        <span><strong>Legends &amp; Records</strong><small>Hall of Fame, awards, GOAT, and records</small></span>
+        <span class="more-action-arrow">›</span>
+      </button>
+    </div>
+  </div>
+  <details class="card more-details">
+    <summary>🔗 Share group</summary>
+    <div class="share-bar" id="shareBar"></div>
+  </details>
+  <details class="card more-details more-admin-tools">
+    <summary>⚙️ Group settings &amp; fees</summary>
+    <div class="more-tool-actions">
+      <button class="btn btn-ghost" id="btnOpenSettings">Settings</button>
+      <button class="btn btn-o" id="btnOpenPayments">Club Fees</button>
+    </div>
+  </details>
+  <details class="card more-details more-admin-tools">
+    <summary>📦 Backup &amp; group actions</summary>
+    <div class="data-acts" id="dataActs">
+      <button class="btn btn-ghost btn-sm" id="btnExport">Export JSON</button>
+      <button class="btn btn-ghost btn-sm" id="btnImport">Import JSON</button>
+      <input type="file" id="importFile" accept=".json" style="display:none"/>
+      <div class="spacer"></div>
+      <button class="btn btn-ghost btn-sm" id="btnSwitch">← Switch</button>
+      <button class="btn btn-danger btn-sm" id="btnReset">Reset</button>
+      <button class="btn btn-danger btn-sm" id="btnDelGroup">Delete</button>
+    </div>
+  </details>
 </section>
 
 <!-- ── PROFILE ── -->

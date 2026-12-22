@@ -10,6 +10,7 @@
   let activeStatsSec = 'history';
   let activeLegendsSec = 'hof';
   let quickScoreChoice = null; // { sa, sb } for sub-15s entry
+  let quickScoreMode = false;
   let selectedMuPlayers = new Set();
   let muWaitlist = [];
   let muWaitlistStorageKey = '';
@@ -960,7 +961,7 @@
   }
 
   function renderGameInputs() {
-    const entryMode = document.querySelector('#entryModeToggle .tgl-btn.on')?.dataset.em || 'quick';
+    const entryMode = quickScoreMode ? 'quick' : 'detailed';
     const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
     const isDbl = document.querySelector('#typeToggle .tgl-btn.on').dataset.t === 'doubles';
     const pfx = isDbl ? 'd' : 's';
@@ -969,12 +970,23 @@
     const lbl = document.getElementById(isDbl ? 'dScoreLbl' : 'sScoreLbl');
     const pointsInput = document.getElementById('matchPointsToWin');
     const pointsControl = document.querySelector('.match-points-control');
+    const scoreModeButton = document.getElementById('btnToggleScoreMemory');
+    const scoreEntryHint = document.getElementById('scoreEntryHint');
     const usesRallyScoring = profile.scoring.kind === 'rally-points';
     if (pointsControl) pointsControl.style.display = usesRallyScoring ? '' : 'none';
     if (pointsInput) pointsInput.disabled = !usesRallyScoring || entryMode !== 'detailed';
+    if (scoreModeButton) {
+      scoreModeButton.textContent = quickScoreMode ? 'Enter game scores instead' : "I don't remember the exact scores";
+      scoreModeButton.setAttribute('aria-pressed', String(quickScoreMode));
+    }
+    if (scoreEntryHint) {
+      scoreEntryHint.textContent = quickScoreMode
+        ? 'Record the match result without entering game-by-game scores.'
+        : 'Enter the score for each game. Need a quicker option? You can record just who won.';
+    }
 
     if (entryMode === 'quick') {
-      if (lbl) lbl.textContent = 'Quick Final Score (under 15s)';
+      if (lbl) lbl.textContent = 'Match result (game scores not recorded)';
       qWrap.style.display = '';
       gWrap.style.display = 'none';
       renderQuickInputs();
@@ -1850,7 +1862,12 @@
     document.getElementById('viewBanner').style.display = S.viewMode ? 'block' : 'none';
     const ac = document.getElementById('addPlayerCard'); if (ac) ac.style.display = S.viewMode ? 'none' : '';
     const da = document.getElementById('dataActs'); if (da) da.style.display = S.viewMode ? 'none' : '';
+    document.querySelectorAll('.more-admin-tools').forEach((tools) => {
+      tools.style.display = S.viewMode ? 'none' : '';
+    });
     const rp = document.querySelector('.pill[data-ps="record"]'); if (rp) rp.style.display = S.viewMode ? 'none' : '';
+    const recordOption = document.querySelector('.mobile-pill-picker-wrap select[data-pill-picker="ps"] option[value="record"]');
+    if (recordOption) recordOption.disabled = S.viewMode;
   }
 
   function switchPage(pg) {
@@ -1861,7 +1878,8 @@
     document.querySelectorAll('.pg').forEach((p) => p.classList.remove('on'));
     const t = document.getElementById('pg-' + pg); if (t) t.classList.add('on');
     const nh = pg === 'profile' ? (S.profileReturn || 'home') : pg;
-    document.querySelectorAll('.nav button,.bnav-btn').forEach((b) => b.classList.toggle('on', b.dataset.pg === nh));
+    const navPage = nh === 'stats' || nh === 'legends' ? 'more' : nh;
+    document.querySelectorAll('.nav button,.bnav-btn').forEach((b) => b.classList.toggle('on', b.dataset.pg === navPage));
     if (pg === 'home') { renderPlayers(); renderLeaderboard(); }
     else if (pg === 'play') renderPlay();
     else if (pg === 'stats') renderStatsPage();
@@ -2214,7 +2232,7 @@
     });
 
     document.getElementById('matchPointsToWin')?.addEventListener('input', () => {
-      if (document.querySelector('#entryModeToggle .tgl-btn.on')?.dataset.em !== 'detailed') return;
+      if (quickScoreMode) return;
       const profile = SquashSports.getProfile(S.data.settings, S.activeSport);
       if (profile.scoring.kind !== 'rally-points') return;
       const value = Number(document.getElementById('matchPointsToWin').value);
@@ -2243,11 +2261,13 @@
       );
     });
 
-    // Entry mode toggle (Quick vs Detailed)
-    document.getElementById('entryModeToggle')?.addEventListener('click', (e) => {
-      if (!e.target.classList.contains('tgl-btn')) return;
-      document.querySelectorAll('#entryModeToggle .tgl-btn').forEach((b) => b.classList.remove('on'));
-      e.target.classList.add('on');
+    document.getElementById('btnToggleScoreMemory')?.addEventListener('click', () => {
+      const isDoubles = document.querySelector('#typeToggle .tgl-btn.on')?.dataset.t === 'doubles';
+      const gameWrap = document.getElementById(isDoubles ? 'dGames' : 'sGames');
+      const hasEnteredScores = [...(gameWrap?.querySelectorAll('input') || [])].some((input) => input.value.trim());
+      if ((hasEnteredScores || (quickScoreMode && quickScoreChoice)) &&
+          !confirm('Switching score-entry styles will clear the current match score. Continue?')) return;
+      quickScoreMode = !quickScoreMode;
       quickScoreChoice = null;
       renderGameInputs();
       document.getElementById('recordResult').innerHTML = '';
@@ -2280,7 +2300,7 @@
     // Refresh Quick Score player labels when player dropdowns change
     ['sPA', 'sPB'].forEach((id) => {
       document.getElementById(id)?.addEventListener('change', () => {
-        if (document.querySelector('#entryModeToggle .tgl-btn.on')?.dataset.em === 'quick') {
+        if (quickScoreMode) {
           renderQuickInputs();
         }
       });
@@ -2306,7 +2326,7 @@
       if (S.viewMode) return;
       const isDbl = document.querySelector('#typeToggle .tgl-btn.on').dataset.t === 'doubles';
       const fmt = document.querySelector('#fmtToggle .tgl-btn.on').dataset.f;
-      const entryMode = document.querySelector('#entryModeToggle .tgl-btn.on')?.dataset.em || 'quick';
+      const entryMode = quickScoreMode ? 'quick' : 'detailed';
       const date = document.getElementById('matchDate').value || new Date().toISOString().split('T')[0];
       const res = document.getElementById('recordResult');
       const pfx = isDbl ? 'd' : 's';
@@ -2406,6 +2426,7 @@
       });
       if (match.status === 'confirmed') rotateMuWaitlist(match);
       quickScoreChoice = null;
+      quickScoreMode = false;
       renderGameInputs();
       refreshAll();
 
@@ -4112,11 +4133,46 @@
   });
 
   /* ════ PAGE ROUTERS ════ */
+  function createMobilePillPickers() {
+    document.querySelectorAll('.pill-nav').forEach((nav, index) => {
+      const buttons = [...nav.querySelectorAll('.pill')];
+      const key = ['ps', 'ss', 'ls'].find((name) => buttons[0]?.dataset[name] !== undefined);
+      if (!key || !buttons.length) return;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'mobile-pill-picker-wrap';
+      const label = document.createElement('label');
+      label.htmlFor = `mobilePillPicker${index}`;
+      label.textContent = 'Section';
+      const picker = document.createElement('select');
+      picker.id = label.htmlFor;
+      picker.dataset.pillPicker = key;
+      buttons.forEach((button) => {
+        const option = document.createElement('option');
+        option.value = button.dataset[key];
+        option.textContent = button.textContent.trim();
+        picker.appendChild(option);
+      });
+      picker.value = buttons.find((button) => button.classList.contains('on'))?.dataset[key] || buttons[0].dataset[key];
+      picker.addEventListener('change', () => {
+        buttons.find((button) => button.dataset[key] === picker.value)?.click();
+      });
+      wrap.append(label, picker);
+      nav.before(wrap);
+    });
+  }
+
+  function syncMobilePillPicker(key, value) {
+    const picker = document.querySelector(`.mobile-pill-picker-wrap select[data-pill-picker="${key}"]`);
+    if (picker) picker.value = value;
+  }
+
   function renderPlay() {
     ['record', 'matchups', 'sessions', 'tournaments'].forEach((s) => {
       const el = document.getElementById('ps-' + s); if (el) el.style.display = s === activePlaySec ? '' : 'none';
     });
     document.querySelectorAll('.pill[data-ps]').forEach((b) => b.classList.toggle('on', b.dataset.ps === activePlaySec));
+    syncMobilePillPicker('ps', activePlaySec);
     if (activePlaySec === 'record') renderPendingBanners();
     else if (activePlaySec === 'matchups') renderMatchupsPage();
     else if (activePlaySec === 'sessions') renderSessions();
@@ -4127,6 +4183,7 @@
     const all = ['history', 'rivals', 'road', 'prob', 'streaks', 'milestones', 'similar', 'momentum', 'consistency', 'formats'];
     all.forEach((s) => { const el = document.getElementById('ss-' + s); if (el) el.style.display = s === activeStatsSec ? '' : 'none'; });
     document.querySelectorAll('.pill[data-ss]').forEach((b) => b.classList.toggle('on', b.dataset.ss === activeStatsSec));
+    syncMobilePillPicker('ss', activeStatsSec);
     if (activeStatsSec === 'history') renderHistory();
     else if (activeStatsSec === 'rivals') renderRivals();
     else if (activeStatsSec === 'road') renderRoad();
@@ -4143,6 +4200,7 @@
     const all = ['hof', 'throne', 'goat', 'awards', 'graveyard', 'h2h', 'teams'];
     all.forEach((s) => { const el = document.getElementById('ls-' + s); if (el) el.style.display = s === activeLegendsSec ? '' : 'none'; });
     document.querySelectorAll('.pill[data-ls]').forEach((b) => b.classList.toggle('on', b.dataset.ls === activeLegendsSec));
+    syncMobilePillPicker('ls', activeLegendsSec);
     if (activeLegendsSec === 'hof') renderHoF();
     else if (activeLegendsSec === 'throne') renderThrone();
     else if (activeLegendsSec === 'goat') renderGOAT();
@@ -4165,6 +4223,10 @@
   document.querySelectorAll('.pill[data-ls]').forEach((btn) => {
     btn.addEventListener('click', () => { activeLegendsSec = btn.dataset.ls; renderLegendsPage(); });
   });
+  document.querySelectorAll('[data-more-page]').forEach((btn) => {
+    btn.addEventListener('click', () => switchPage(btn.dataset.morePage));
+  });
+  createMobilePillPickers();
 
   let touchHelpTimeout;
   document.addEventListener('pointerdown', (event) => {

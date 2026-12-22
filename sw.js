@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tacticore-v5';
+const CACHE_NAME = 'tacticore-v6';
 const SHELL_ASSETS = [
   './',
   './index.html',

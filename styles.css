@@ -94,6 +94,20 @@ body{font-family:var(--sans);background:var(--bg);color:var(--txt);line-height:1
 .pill{padding:6px 13px;border-radius:20px;border:1.5px solid var(--bdr);background:var(--sur);font-size:.76rem;font-weight:600;cursor:pointer;white-space:nowrap;transition:var(--ease);font-family:var(--sans);color:var(--txt2);flex-shrink:0;}
 .pill:hover{border-color:var(--court-lt);color:var(--court-mid);}
 .pill.on{background:var(--court);color:#fff;border-color:var(--court);}
+.mobile-pill-picker-wrap{display:none;}
+.more-actions{display:grid;gap:9px;}
+.more-action{width:100%;display:flex;align-items:center;gap:11px;padding:13px;border:1px solid var(--bdr);border-radius:var(--r);background:var(--sur);color:var(--txt);text-align:left;font:inherit;cursor:pointer;}
+.more-action:hover{border-color:var(--court-lt);background:var(--mint-dim);}
+.more-action:focus-visible{outline:2px solid var(--court-mid);outline-offset:2px;}
+.more-action-icon{font-size:1.35rem;line-height:1;}
+.more-action strong,.more-action small{display:block;}
+.more-action strong{font-size:.84rem;}
+.more-action small{margin-top:2px;color:var(--txt2);font-size:.7rem;}
+.more-action-arrow{margin-left:auto;color:var(--txt3);font-size:1.4rem;}
+.more-tool-actions{display:flex;gap:8px;flex-wrap:wrap;}
+.more-details summary{font-size:.84rem;font-weight:700;cursor:pointer;}
+.more-details[open] summary{margin-bottom:12px;}
+.more-details .share-bar{margin-bottom:0;}
 
 /* ── SECTION LABEL ── */
 .slabel{font-size:.64rem;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--txt3);margin:14px 0 8px;display:flex;align-items:center;gap:8px;}
@@ -104,6 +118,8 @@ body{font-family:var(--sans);background:var(--bg);color:var(--txt);line-height:1
 .card-title{font-weight:700;font-size:.88rem;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
 .match-points-control{max-width:220px;margin:0 0 14px;}
 .match-points-hint{font-size:.7rem;color:var(--txt3);}
+.score-entry-choice{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:0 0 14px;}
+.score-entry-choice small{font-size:.72rem;color:var(--txt2);}
 
 /* ── FORMS ── */
 .fg{display:flex;flex-direction:column;gap:5px;}
@@ -519,10 +535,15 @@ tbody tr:hover td{background:#fafffe;}
   .hdr-in>.sport-switcher{grid-area:sport;margin:0;color:rgba(255,255,255,.8);gap:6px;font-size:.66rem;}
   .hdr-in>.sport-switcher select{min-width:0;width:auto;max-width:155px;padding:6px 26px 6px 8px;border-color:rgba(255,255,255,.25);background:rgba(255,255,255,.12);color:#fff;font-size:.76rem;}
   .hdr-in>.sport-switcher select option{color:var(--txt);}
-  .bnav{display:block;position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);left:12px;right:12px;border:1px solid var(--bdr);border-radius:16px;box-shadow:0 6px 24px rgba(17,28,23,.18);padding:0;}
+  .bnav{display:block;position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 80px);left:12px;right:12px;border:1px solid var(--bdr);border-radius:16px;box-shadow:0 6px 24px rgba(17,28,23,.18);padding:0;}
   .bnav-in{max-width:470px;}
   .bnav-btn{min-height:58px;padding:9px 4px 8px;}
-  .main{padding:12px 11px calc(112px + env(safe-area-inset-bottom,0px));}
+  .main{padding:12px 11px calc(184px + env(safe-area-inset-bottom,0px));}
+  .pill-nav{display:none;}
+  .mobile-pill-picker-wrap{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;margin-bottom:12px;}
+  .mobile-pill-picker-wrap label{margin:0;white-space:nowrap;}
+  .mobile-pill-picker-wrap select{min-width:0;}
+  .more-tool-actions .btn{flex:1;}
   .pgrid{grid-template-columns:1fr 1fr;}
   .wlc-card{padding:24px 16px;}
   .game-grid{grid-template-columns:1fr 1fr;}
@@ -530,7 +551,7 @@ tbody tr:hover td{background:#fafffe;}
   .tgroups{grid-template-columns:1fr;}
   .modal-backdrop{align-items:flex-end;padding:10px;}
   .modal-card{max-height:90vh;padding:16px;}
-  .touch-help-toast{bottom:calc(104px + env(safe-area-inset-bottom,0px));}
+  .touch-help-toast{bottom:calc(176px + env(safe-area-inset-bottom,0px));}
   .edit-game-row.has-tiebreak{grid-template-columns:48px minmax(0,1fr) auto minmax(0,1fr) minmax(0,.8fr) minmax(0,.8fr);}
   .edit-game-row:not(.has-tiebreak){grid-template-columns:48px minmax(0,1fr) auto minmax(0,1fr);}
 }
