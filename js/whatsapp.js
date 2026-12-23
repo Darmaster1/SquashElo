@@ -2,7 +2,7 @@
 (function (global) {
   'use strict';
 
-  function baseGroupUrl(slug, mode = '', extraParams = {}) {
+  function baseGroupUrl(slug, mode = 'view', extraParams = {}) {
     const p = new URLSearchParams();
     p.set('group', slug);
     if (mode) p.set('mode', mode);
@@ -36,7 +36,7 @@
     return shareTextOrWhatsApp(text, link);
   }
 
-  function shareMatchResult(slug, groupName, match, players) {
+  function shareMatchResult(slug, groupName, match, players, customUrl = '') {
     const getName = (id) => players.find((p) => p.id === id)?.name || '?';
     const tA = match.team_a.map(getName).join(' & ');
     const tB = match.team_b.map(getName).join(' & ');
@@ -51,17 +51,13 @@
       .join('\n');
 
     const isPending = match.status === 'pending';
-    const link = isPending
-      ? baseGroupUrl(slug, '', { confirm: match.id })
-      : baseGroupUrl(slug);
+    const link = customUrl || baseGroupUrl(slug);
 
     const header = isPending
       ? `⏳ *${sportName} Match Logged (Needs Confirmation)* — ${groupName}`
       : `🏆 *${sportName} Match Result* — ${groupName}`;
 
-    const footer = isPending
-      ? `\nTap to confirm this score:\n${link}`
-      : `\nLive Leaderboard:\n${link}`;
+    const footer = `\nView-only group link:\n${link}`;
 
     const text =
       `${header}\n` +
@@ -197,7 +193,7 @@
     return 'downloaded';
   }
 
-  function shareLeaderboard(slug, groupName, players, type = 'singles', sportId = 'squash', sportName = 'Racket Sport') {
+  function shareLeaderboard(slug, groupName, players, type = 'singles', sportId = 'squash', sportName = 'Racket Sport', customUrl = '') {
     const ek = type === 'doubles' ? 'elo_d' : 'elo_s';
     const getElo = (player) => player.sport_ratings?.[sportId]?.[type]?.elo ?? (sportId === 'squash' ? player[ek] : undefined) ?? 1000;
     const sorted = [...players].sort((a, b) => getElo(b) - getElo(a));
@@ -206,7 +202,7 @@
       const prefix = medals[i] || `${i + 1}.`;
       return `${prefix} ${p.name} — *${getElo(p)}*`;
     });
-    const link = baseGroupUrl(slug);
+    const link = customUrl || baseGroupUrl(slug, 'view');
     const title = type === 'doubles' ? 'Doubles' : 'Singles';
     const text =
       `🏆 *${groupName} — ${sportName} ${title} ELO Standings*\n\n` +
@@ -215,7 +211,7 @@
     return shareTextOrWhatsApp(text, link);
   }
 
-  function shareMatchups(slug, groupName, suggestion) {
+  function shareMatchups(slug, groupName, suggestion, customUrl = '') {
     const courtLines = suggestion.courts.map((c) => {
       const aNames = c.teamA.map((p) => p.name).join(' & ');
       const bNames = c.teamB.map((p) => p.name).join(' & ');
@@ -225,7 +221,7 @@
       suggestion.sittingOut && suggestion.sittingOut.length
         ? `\n🪑 Resting next: ${suggestion.sittingOut.map((p) => p.name).join(', ')}`
         : '';
-    const link = baseGroupUrl(slug);
+    const link = customUrl || baseGroupUrl(slug, 'view');
     const text =
       `⚖️ *Balanced Doubles Matchups* — ${groupName}\n\n` +
       courtLines.join('\n') +

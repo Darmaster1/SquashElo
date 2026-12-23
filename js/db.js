@@ -109,6 +109,11 @@
 
   /* ── Local Storage Cache Helpers ── */
   const storeKey = (slug) => 'sq_elo_' + slug;
+  const creatorKey = (slug) => 'sq_elo_creator_' + slug;
+
+  function isLocalCreator(slug) {
+    return localStorage.getItem(creatorKey(slug)) === '1';
+  }
 
   function getLocalGroups() {
     try {
@@ -127,6 +132,14 @@
       playerCount: (data.players || []).length,
       matchCount: (data.matches || []).length,
     };
+    localStorage.setItem('sq_elo_meta', JSON.stringify(meta));
+  }
+
+  function removeGroupFromDevice(slug) {
+    localStorage.removeItem(storeKey(slug));
+    localStorage.removeItem(creatorKey(slug));
+    const meta = getLocalGroups();
+    delete meta[slug];
     localStorage.setItem('sq_elo_meta', JSON.stringify(meta));
   }
 
@@ -166,20 +179,35 @@
         source: 'local',
         exists: Boolean(localStorage.getItem(storeKey(slug))),
         data: loadLocalSnapshot(slug),
+        isCreator: isLocalCreator(slug),
         offlineFallback: hasCloudConfig(),
       };
     }
 
+    let groupCreator = false;
     try {
       await ensureAuthenticated(sb);
       const { data: joined, error: joinError } = await sb.rpc('join_group', { p_slug: slug });
       if (joinError) throw new Error(joinError.message);
       if (!joined) {
-        return { source: 'cloud', exists: false, data: loadLocalSnapshot(slug) };
+        return { source: 'cloud', exists: false, data: loadLocalSnapshot(slug), isCreator: false };
       }
+      const { data: sessionData, error: sessionError } = await sb.auth.getSession();
+      if (sessionError) throw new Error(sessionError.message);
+      if (!sessionData.session) throw new Error('Supabase session is missing after group join.');
+      const { data: membership, error: membershipError } = await sb
+        .from('group_members')
+        .select('role')
+        .eq('group_slug', slug)
+        .eq('user_id', sessionData.session.user.id)
+        .maybeSingle();
+      if (membershipError) throw new Error(membershipError.message);
+      groupCreator = membership?.role === 'owner';
+      if (groupCreator) localStorage.setItem(creatorKey(slug), '1');
+      else localStorage.removeItem(creatorKey(slug));
     } catch (error) {
       console.warn('Supabase group membership failed, using offline cache:', error.message);
-      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), isCreator: isLocalCreator(slug), offlineFallback: true };
     }
 
     let grp, gErr;
@@ -191,18 +219,18 @@
         .maybeSingle());
     } catch (error) {
       console.warn('Supabase group request failed, using offline cache:', error.message);
-      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), isCreator: isLocalCreator(slug), offlineFallback: true };
     }
 
     if (!grp && !gErr) {
       // Group doesn't exist in cloud yet; check if there's local data we can show
       const local = loadLocalSnapshot(slug);
-      return { source: 'cloud', exists: false, data: local };
+      return { source: 'cloud', exists: false, data: local, isCreator: false };
     }
 
     if (gErr) {
       console.warn('Supabase group load failed, using offline cache:', gErr.message);
-      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), isCreator: isLocalCreator(slug), offlineFallback: true };
     }
 
     let pRes, mRes, tRes, payRes;
@@ -215,12 +243,12 @@
       ]);
     } catch (error) {
       console.warn('Supabase group data request failed, using offline cache:', error.message);
-      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), isCreator: isLocalCreator(slug), offlineFallback: true };
     }
     const queryError = [pRes.error, mRes.error, tRes.error, payRes.error].find(Boolean);
     if (queryError) {
       console.warn('Supabase group data load failed, using offline cache:', queryError.message);
-      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), offlineFallback: true };
+      return { source: 'local', exists: Boolean(localStorage.getItem(storeKey(slug))), data: loadLocalSnapshot(slug), isCreator: isLocalCreator(slug), offlineFallback: true };
     }
 
     const tournaments = (tRes.data || []).map((t) => ({
@@ -250,7 +278,7 @@
 
     saveLocalSnapshot(slug, grp.name, data);
 
-    return { source: 'cloud', exists: true, data };
+    return { source: 'cloud', exists: true, data, isCreator: groupCreator };
   }
 
   async function createGroup(slug, name, adminPin = '') {
@@ -285,6 +313,7 @@
       }
     }
 
+    localStorage.setItem(creatorKey(slug), '1');
     saveLocalSnapshot(slug, name, initial);
     return initial;
   }
@@ -311,10 +340,7 @@
       if (error) throw new Error(error.message);
       if (!data) throw new Error('Only the group owner can delete this group.');
     }
-    localStorage.removeItem(storeKey(slug));
-    const meta = getLocalGroups();
-    delete meta[slug];
-    localStorage.setItem('sq_elo_meta', JSON.stringify(meta));
+    removeGroupFromDevice(slug);
   }
 
   async function addPlayer(slug, player) {
@@ -590,6 +616,8 @@
     getClient,
     sha256Hex,
     getLocalGroups,
+    isLocalCreator,
+    removeGroupFromDevice,
     saveLocalSnapshot,
     loadLocalSnapshot,
     loadGroup,

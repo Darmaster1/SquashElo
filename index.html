@@ -119,7 +119,7 @@
       </div>
     </div>
     <div class="tbl-wrap" id="lbWrap">
-      <table><thead><tr><th class="rank-c">#</th><th>Player</th><th id="lbEloHdr">Singles ELO</th><th id="lbOtherHdr" style="color:var(--txt3)">Doubles ELO</th><th>M</th><th>W–L</th><th>Win%</th><th>Streak</th></tr></thead>
+      <table><thead><tr><th class="rank-c">#</th><th>Player</th><th id="lbEloHdr">Singles ELO</th><th id="lbOtherHdr" style="display:none;color:var(--txt3)">Doubles ELO</th><th>M</th><th>W–L</th><th>Win%</th><th>Streak</th></tr></thead>
       <tbody id="lbBody"></tbody></table>
     </div>
     <div class="empty" id="emptyLb" style="display:none"><div class="empty-ico">🏆</div><p class="empty-txt">No players yet.</p></div>
@@ -255,8 +255,9 @@
             <div class="tour-participants-list" id="tParticipantsList"></div>
           </div>
           <div id="tDoublesPicker" style="display:none">
-            <div class="slabel">Teams (min 3 teams)</div>
+            <div class="slabel">Teams (min 2 entries; solo entries are allowed for odd rosters)</div>
             <div class="row ae"><div class="fg" style="max-width:180px"><label>P1</label><select id="tTeamP1"><option value="">— Select —</option></select></div><div class="fg" style="max-width:180px"><label>P2</label><select id="tTeamP2"><option value="">— Select —</option></select></div><button class="btn btn-o btn-sm" id="tAddTeamBtn">+ Add Team</button></div>
+            <div class="row" style="margin-top:8px"><div class="fg" style="max-width:240px"><label>Solo entry</label><select id="tSoloPlayerSel"><option value="">— Select player —</option></select></div><button class="btn btn-o btn-sm" id="tAddSoloBtn">+ Add Solo Entry</button></div>
             <div class="tour-participants-list" id="tTeamsList"></div>
           </div>
           <div><button class="btn btn-p" id="btnCreateTournament">Create Tournament →</button></div>
@@ -374,6 +375,7 @@
       <input type="file" id="importFile" accept=".json" style="display:none"/>
       <div class="spacer"></div>
       <button class="btn btn-ghost btn-sm" id="btnSwitch">← Switch</button>
+      <button class="btn btn-ghost btn-sm" id="btnRemoveGroup" style="display:none">Remove from this device</button>
       <button class="btn btn-danger btn-sm" id="btnReset">Reset</button>
       <button class="btn btn-danger btn-sm" id="btnDelGroup">Delete</button>
     </div>

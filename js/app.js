@@ -326,6 +326,7 @@
     urlData: null,
     confirmTarget: null,
     storageSource: 'local',
+    isCreator: false,
     adminUnlocked: false,
     data: { players: [], matches: [], tournaments: [], payments: [], settings: DB.defaultSettings(), admin_pin_hash: null },
   };
@@ -344,6 +345,14 @@
     if (mode) p.set('mode', mode);
     const base = `${location.origin}${location.pathname}?${p}`;
     return enc ? `${base}#d=${enc}` : base;
+  }
+
+  async function buildGroupShareUrl(mode = 'view') {
+    if (S.storageSource === 'cloud' && DB.isCloudEnabled()) {
+      return WA.baseGroupUrl(S.slug, mode === 'view' ? 'view' : '');
+    }
+    const enc = await compressData(S.data);
+    return buildURL(S.slug, mode === 'view' ? 'view' : '', enc);
   }
 
   function persistLocal() {
@@ -518,6 +527,7 @@
       ${bk.underdogBonus ? `<div class="bk-row"><span>🐶 Underdog Bonus</span><span class="bk-val">+${bk.underdogBonus}</span></div>` : ''}
       ${bk.streakBonus ? `<div class="bk-row"><span>🔥 Streak Bonus</span><span class="bk-val">+${bk.streakBonus}</span></div>` : ''}
       ${bk.nilBonus ? `<div class="bk-row"><span>💀 7-Nil Bonus</span><span class="bk-val">+${bk.nilBonus}</span></div>` : ''}
+      ${bk.sweepBonus ? `<div class="bk-row"><span>⚡ Sweep Bonus</span><span class="bk-val">+${bk.sweepBonus}</span></div>` : ''}
       ${bk.marginDelta ? `<div class="bk-row"><span>📊 Point Margin</span><span class="bk-val">${fmtDelta(bk.marginDelta)}</span></div>` : ''}
       <div class="bk-row" style="border-top:2px solid var(--bdr);margin-top:4px;padding-top:9px;">
         <strong>Net ELO Change</strong>
@@ -548,6 +558,7 @@
         ${bk.underdogBonus ? `<div class="bk-row"><span>Underdog bonus</span><span class="bk-val">+${bk.underdogBonus}</span></div>` : ''}
         ${bk.streakBonus ? `<div class="bk-row"><span>Streak bonus</span><span class="bk-val">+${bk.streakBonus}</span></div>` : ''}
         ${bk.nilBonus ? `<div class="bk-row"><span>7-Nil bonus</span><span class="bk-val">+${bk.nilBonus}</span></div>` : ''}
+        ${bk.sweepBonus ? `<div class="bk-row"><span>Sweep bonus</span><span class="bk-val">+${bk.sweepBonus}</span></div>` : ''}
         ${bk.marginDelta ? `<div class="bk-row"><span>Point margin</span><span class="bk-val">${fmtDelta(bk.marginDelta)}</span></div>` : ''}
         <div class="bk-row"><strong>Net ELO change</strong><span class="bk-val">${fmtDelta(bk.total)}</span></div>
       </div>`;
@@ -879,9 +890,15 @@
     if (S.viewMode) return;
     await confirmPendingMatch(mid, 'Group Member');
   };
-  window._waShareMatch = function (mid) {
+  window._waShareMatch = async function (mid) {
     const m = S.data.matches.find((x) => x.id === mid);
-    if (m) WA.shareMatchResult(S.slug, S.name, m, S.data.players);
+    if (!m) return;
+    try {
+      const url = await buildGroupShareUrl('view');
+      WA.shareMatchResult(S.slug, S.name, m, S.data.players, url);
+    } catch (error) {
+      toast('⚠️ Could not generate a view-only share link: ' + error.message);
+    }
   };
   window._shareMatchCard = async function (mid) {
     const match = S.data.matches.find((entry) => entry.id === mid);
@@ -1115,11 +1132,10 @@
     const lbType = document.querySelector('#lbTypeToggle .tgl-btn.on')?.dataset.lt || 'singles';
     const isDbl = lbType === 'doubles';
     const type = isDbl ? 'doubles' : 'singles';
-    const otherType = isDbl ? 'singles' : 'doubles';
     const tbody = document.getElementById('lbBody'), empty = document.getElementById('emptyLb'), wrap = document.getElementById('lbWrap');
     const eloHdr = document.getElementById('lbEloHdr'), otherHdr = document.getElementById('lbOtherHdr');
     if (eloHdr) eloHdr.textContent = isDbl ? 'Doubles ELO' : 'Singles ELO';
-    if (otherHdr) otherHdr.textContent = isDbl ? 'Singles ELO' : 'Doubles ELO';
+    if (otherHdr) otherHdr.style.display = 'none';
     if (!S.data.players.length) { tbody.innerHTML = ''; empty.style.display = 'block'; wrap.style.display = 'none'; return; }
     empty.style.display = 'none'; wrap.style.display = 'block';
 
@@ -1128,7 +1144,7 @@
       .map((p, i) => {
         const r = i + 1, rc = r === 1 ? 'r1' : r === 2 ? 'r2' : r === 3 ? 'r3' : '';
         const medal = r === 1 ? ' 🥇' : r === 2 ? ' 🥈' : r === 3 ? ' 🥉' : '';
-        const elo = getPElo(p, type), otherElo = getPElo(p, otherType);
+        const elo = getPElo(p, type);
         const stats = ELO.getTypeStats(p, type, S.activeSport);
         const mp = stats.played, w = stats.wins, l = stats.losses;
         const wr = mp > 0 ? Math.round((w / mp) * 100) : 0;
@@ -1147,7 +1163,6 @@
           <td class="rank-c ${rc}">${r}${medal}</td>
           <td style="font-weight:700">${nameLink(p.id, p.name)}${confidence}</td>
           <td class="elo-c">${elo}</td>
-          <td style="font-family:var(--mono);font-weight:700;color:var(--text-3);font-size:.85rem">${otherElo}</td>
           <td>${mp}</td>
           <td><span class="w-c">${w}</span> — <span class="l-c">${l}</span></td>
           <td class="${wrC}">${wr}%</td>
@@ -1280,6 +1295,7 @@
           if (b.underdog && !seen.has('ud')) { tags.push('<span class="badge b-ud">🐶 Underdog</span>'); seen.add('ud'); }
           if (b.streak > 0 && !seen.has('s' + b.streak)) { tags.push(`<span class="badge b-str">🔥 ×${b.streak}</span>`); seen.add('s' + b.streak); }
           if (b.seven_nil > 0 && !seen.has('n' + b.seven_nil)) { tags.push(`<span class="badge b-nil">💀 7-Nil ×${b.seven_nil}</span>`); seen.add('n' + b.seven_nil); }
+          if (b.sweep > 0 && !seen.has('sweep')) { tags.push(`<span class="badge b-bo3">⚡ Sweep +${b.sweep}</span>`); seen.add('sweep'); }
         }
         if (pdb > 0) tags.push(`<span class="badge b-pd">📊+${pdb}</span>`);
 
@@ -1373,9 +1389,9 @@
     loadMuWaitlist();
     renderMuWaitlist();
 
-    if (S.data.players.length < 4) {
+    if (S.data.players.length < 3) {
       poolEl.innerHTML = '';
-      resEl.innerHTML = '<div class="empty"><div class="empty-ico">⚖️</div><p class="empty-txt">Add at least 4 players on Home to generate balanced doubles matchups.</p></div>';
+      resEl.innerHTML = '<div class="empty"><div class="empty-ico">⚖️</div><p class="empty-txt">Add at least 3 players on Home to generate balanced doubles matchups.</p></div>';
       return;
     }
 
@@ -1407,7 +1423,7 @@
   function renderMuSuggestions(suggestions) {
     const resEl = document.getElementById('muResults');
     if (!suggestions.length) {
-      resEl.innerHTML = '<p style="color:var(--danger);font-size:.82rem;">Select at least 4 players.</p>';
+      resEl.innerHTML = '<p style="color:var(--danger);font-size:.82rem;">Select or queue at least 3 players.</p>';
       return;
     }
     resEl.innerHTML = suggestions
@@ -1415,15 +1431,17 @@
         const isBest = idx === 0;
         const courtsHtml = sug.courts
           .map((c) => {
-            const a1 = c.teamA[0], a2 = c.teamA[1], b1 = c.teamB[0], b2 = c.teamB[1];
+            const teamA = c.teamA, teamB = c.teamB;
+            const a1 = teamA[0], a2 = teamA[1], b1 = teamB[0], b2 = teamB[1];
+            const canRecord = teamA.length === 2 && teamB.length === 2;
             return `<div style="margin-bottom:8px;">
               <div style="font-size:.7rem;font-weight:800;color:var(--txt3);text-transform:uppercase">Court ${c.court} · ELO Δ ${c.diff} · Odds ${c.winProbA}% vs ${c.winProbB}%</div>
               <div class="mu-teams">
-                <div class="mu-team">${esc(a1.name)} &amp; ${esc(a2.name)}<div class="mu-elo">Avg ${c.avgA}</div></div>
+                <div class="mu-team">${teamA.map((p) => esc(p.name)).join(' &amp; ')}<div class="mu-elo">Avg ${c.avgA}</div></div>
                 <span style="font-weight:900;font-size:.78rem;color:var(--txt3)">VS</span>
-                <div class="mu-team">${esc(b1.name)} &amp; ${esc(b2.name)}<div class="mu-elo">Avg ${c.avgB}</div></div>
+                <div class="mu-team">${teamB.map((p) => esc(p.name)).join(' &amp; ')}<div class="mu-elo">Avg ${c.avgB}</div></div>
               </div>
-              <button type="button" class="btn btn-o btn-xs" onclick="window._useMatchupInRecord('${a1.id}','${a2.id}','${b1.id}','${b2.id}')">🎾 Use Court ${c.court} in Record →</button>
+              ${canRecord ? `<button type="button" class="btn btn-o btn-xs" onclick="window._useMatchupInRecord('${a1.id}','${a2.id}','${b1.id}','${b2.id}')">🎾 Use Court ${c.court} in Record →</button>` : '<span class="badge b-dbl">2-vs-1</span>'}
             </div>`;
           })
           .join('');
@@ -1437,6 +1455,7 @@
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
             <span style="font-weight:800;font-size:.86rem">${isBest ? '✨ Best Waitlist Turn' : `Option ${idx + 1}`}</span>
             <button type="button" class="btn btn-wa btn-xs" onclick="window._waShareMatchup(${idx})">💬 Share on WhatsApp</button>
+            ${S.viewMode ? '' : `<button type="button" class="btn btn-o btn-xs" onclick="window._useMatchupInTournament(${idx})">🏆 Add teams to doubles tournament</button>`}
           </div>
           ${courtsHtml}
           ${sitHtml}
@@ -1461,9 +1480,49 @@
     toast('🎾 Doubles teams pre-filled!');
   };
 
-  window._waShareMatchup = function (idx) {
+  window._waShareMatchup = async function (idx) {
     const sug = lastMuSuggestions[idx];
-    if (sug) WA.shareMatchups(S.slug, S.name, sug);
+    if (!sug) return;
+    try {
+      const url = await buildGroupShareUrl('view');
+      WA.shareMatchups(S.slug, S.name, sug, url);
+    } catch (error) {
+      toast('⚠️ Could not generate a view-only share link: ' + error.message);
+    }
+  };
+
+  window._useMatchupInTournament = function (idx) {
+    const suggestion = lastMuSuggestions[idx];
+    if (!suggestion || S.viewMode) return;
+    if (!S.tCreateState) S.tCreateState = { type: 'singles', format: 'bo3', singles: [], teams: [] };
+    const state = S.tCreateState;
+    state.type = 'doubles';
+    const teams = suggestion.courts.flatMap((court) => [court.teamA, court.teamB].map((team) => team.map((player) => player.id)));
+    const resting = suggestion.sittingOut.map((player) => player.id)
+      .sort((a, b) => getPElo(getP(a), 'doubles') - getPElo(getP(b), 'doubles'));
+    for (let index = 0; index < resting.length; index += 2) {
+      teams.push(resting.slice(index, index + 2));
+    }
+    const used = new Set(state.teams.flatMap((team) => [team.p1, team.p2].filter(Boolean)));
+    let added = 0;
+    for (const team of teams) {
+      if (!team.length || team.some((id) => used.has(id))) continue;
+      state.teams.push({ p1: team[0], p2: team[1] || null });
+      team.forEach((id) => used.add(id));
+      added++;
+    }
+    if (!added) {
+      toast('⚠️ Those players are already assigned to tournament entries.');
+      return;
+    }
+    document.querySelectorAll('#tTypeToggle .tgl-btn').forEach((button) => {
+      button.classList.toggle('on', button.dataset.tt === 'doubles');
+    });
+    document.getElementById('tSinglesPicker').style.display = 'none';
+    document.getElementById('tDoublesPicker').style.display = '';
+    activePlaySec = 'tournaments';
+    switchPage('play');
+    toast(`✅ Added ${added} matchup entr${added === 1 ? 'y' : 'ies'} to doubles tournament setup.`);
   };
 
   /* ═══════════════════════════════════════
@@ -1572,56 +1631,41 @@
       return;
     }
 
-    const isCloud = DB.isCloudEnabled();
+    const isCloud = S.storageSource === 'cloud' && DB.isCloudEnabled();
     bar.innerHTML = `<span class="share-lbl">🔗 Share:</span>
       <span class="grp-code-copy">Group code: <strong>${esc(S.slug)}</strong></span>
-      <button class="btn btn-ghost btn-sm" id="btnCopyGroupCode">Copy Code</button>
-      <button class="btn btn-wa btn-sm" id="btnWaView">💬 WhatsApp View</button>
-      <button class="btn btn-wa btn-sm" id="btnWaEdit">💬 WhatsApp Join</button>
-      <button class="btn btn-warn btn-sm" id="btnViewLink">Copy View Link</button>
-      <button class="btn btn-o btn-sm" id="btnEditLink">Copy Edit Link</button>
+      <button class="btn btn-warn btn-sm" id="btnViewLink">View Link</button>
+      <button class="btn btn-o btn-sm" id="btnEditLink">Edit Link</button>
       <span style="font-size:.69rem;color:var(--text-3)">${isCloud ? 'Short cloud link — live sync for everyone.' : 'Compressed V3 link — connect Supabase in config.js for short cloud links.'}</span>`;
 
-    async function getShareUrl(mode) {
-      if (isCloud) return WA.baseGroupUrl(S.slug, mode === 'view' ? 'view' : '');
-      const enc = await compressData(S.data);
-      return buildURL(S.slug, mode, enc);
-    }
-
-    document.getElementById('btnCopyGroupCode')?.addEventListener('click', async () => {
-      try {
-        await copyClip(S.slug);
-        toast('✅ Group code copied!');
-      } catch (error) {
-        toast('⚠️ Could not copy group code: ' + error.message);
-      }
-    });
-
-    document.getElementById('btnWaView')?.addEventListener('click', async () => {
-      const url = await getShareUrl('view');
-      WA.shareGroupInvite(S.slug, S.name, 'view', url);
-    });
-    document.getElementById('btnWaEdit')?.addEventListener('click', async () => {
-      const url = await getShareUrl('edit');
-      WA.shareGroupInvite(S.slug, S.name, 'edit', url);
-    });
-
-    async function copyLink(mode) {
+    async function shareLink(mode) {
       const btn = document.getElementById(mode === 'view' ? 'btnViewLink' : 'btnEditLink');
       const orig = btn.textContent;
       btn.disabled = true; btn.textContent = '⏳…';
       try {
-        const url = await getShareUrl(mode);
+        const url = await buildGroupShareUrl(mode);
+        if (navigator.share) {
+          try {
+            await navigator.share({
+              title: `${S.name} — Tacticore`,
+              text: `${mode === 'view' ? 'View' : 'Join'} ${S.name} on Tacticore`,
+              url,
+            });
+            return;
+          } catch (error) {
+            if (error.name === 'AbortError') return;
+          }
+        }
         await copyClip(url);
         toast(`✅ ${mode === 'view' ? 'View-only' : 'Edit'} link copied!`);
-      } catch (e) {
-        toast('⚠️ Could not generate link.');
+      } catch (error) {
+        toast('⚠️ Could not share link: ' + error.message);
       } finally {
         btn.disabled = false; btn.textContent = orig;
       }
     }
-    document.getElementById('btnViewLink')?.addEventListener('click', () => copyLink('view'));
-    document.getElementById('btnEditLink')?.addEventListener('click', () => copyLink('edit'));
+    document.getElementById('btnViewLink')?.addEventListener('click', () => shareLink('view'));
+    document.getElementById('btnEditLink')?.addEventListener('click', () => shareLink('edit'));
   }
 
   async function openGroupSettingsModal() {
@@ -1941,6 +1985,7 @@
             source: 'local',
             exists: true,
             data: DB.loadLocalSnapshot(slug),
+            isCreator: DB.isLocalCreator(slug),
             offlineFallback: true,
           };
         } else {
@@ -1957,14 +2002,22 @@
       }
       S.storageSource = loaded.source;
       S.data = loaded.data;
+      S.isCreator = Boolean(loaded.isCreator);
       if (loaded.source === 'cloud' && !loaded.exists && !S.viewMode) {
         // Auto-register direct links, preserving any existing local-only data.
         await DB.createGroup(slug, S.data.name || slug, '');
+        S.isCreator = true;
         if (S.data.players.length || S.data.matches.length || S.data.tournaments.length || S.data.payments.length) {
           await DB.replaceAllGroupData(slug, S.data.name || slug, S.data);
         }
       }
+    } else {
+      S.isCreator = DB.isLocalCreator(slug);
     }
+
+    document.getElementById('btnReset').style.display = S.isCreator && !S.viewMode ? '' : 'none';
+    document.getElementById('btnDelGroup').style.display = S.isCreator && !S.viewMode ? '' : 'none';
+    document.getElementById('btnRemoveGroup').style.display = S.isCreator ? 'none' : '';
 
     if (!S.data.tournaments) S.data.tournaments = [];
     if (!S.data.payments) S.data.payments = [];
@@ -2249,16 +2302,22 @@
 
     document.getElementById('btnOpenSettings')?.addEventListener('click', openGroupSettingsModal);
     document.getElementById('btnOpenPayments')?.addEventListener('click', openPaymentsModal);
-    document.getElementById('btnWaLeaderboard')?.addEventListener('click', () => {
+    document.getElementById('btnWaLeaderboard')?.addEventListener('click', async () => {
       const lbType = document.querySelector('#lbTypeToggle .tgl-btn.on')?.dataset.lt || 'singles';
-      WA.shareLeaderboard(
-        S.slug,
-        S.name,
-        S.data.players,
-        lbType,
-        S.activeSport,
-        SquashSports.getProfile(S.data.settings, S.activeSport).name
-      );
+      try {
+        const url = await buildGroupShareUrl('view');
+        WA.shareLeaderboard(
+          S.slug,
+          S.name,
+          S.data.players,
+          lbType,
+          S.activeSport,
+          SquashSports.getProfile(S.data.settings, S.activeSport).name,
+          url
+        );
+      } catch (error) {
+        toast('⚠️ Could not generate a view-only share link: ' + error.message);
+      }
     });
 
     document.getElementById('btnToggleScoreMemory')?.addEventListener('click', () => {
@@ -2444,6 +2503,7 @@
         if (b.underdog && !seen.has('ud')) { bonusList.push('🐶 Underdog'); seen.add('ud'); }
         if (b.streak > 0 && !seen.has('s' + b.streak)) { bonusList.push(`🔥 Streak ×${b.streak}`); seen.add('s' + b.streak); }
         if (b.seven_nil > 0 && !seen.has('n' + b.seven_nil)) { bonusList.push(`💀 7-Nil ×${b.seven_nil} (+${b.seven_nil * 15})`); seen.add('n' + b.seven_nil); }
+        if (b.sweep > 0 && !seen.has('sweep')) { bonusList.push(`⚡ Sweep (+${b.sweep})`); seen.add('sweep'); }
       }
       if (match.point_diff_bonus > 0) bonusList.push(`📊 Point diff +${match.point_diff_bonus}`);
       const typeLabel = isDbl ? 'Doubles' : 'Singles';
@@ -2460,7 +2520,7 @@
         <div class="elo-grid">${chips}</div>
         ${bonusList.length ? `<div class="bonus-row">${bonusList.map((b) => `<span class="badge b-pd">${b}</span>`).join('')}</div>` : ''}
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-wa btn-sm" onclick="window._waShareMatch('${match.id}')">💬 ${isPending ? 'Send Confirmation to WhatsApp' : 'Share Result on WhatsApp'}</button>
+          <button type="button" class="btn btn-wa btn-sm" onclick="window._waShareMatch('${match.id}')">💬 ${isPending ? 'Share Pending Result' : 'Share Result on WhatsApp'}</button>
           <button type="button" class="btn btn-ghost btn-sm" onclick="window._shareMatchCard('${match.id}')">🖼 ${isPending ? 'Projected match card' : 'Share match card'}</button>
         </div>
       </div>`;
@@ -2576,7 +2636,7 @@
     });
 
     document.getElementById('btnReset').addEventListener('click', async () => {
-      if (S.viewMode) return;
+      if (S.viewMode || !S.isCreator) return;
       if (!(await requireAdminPin('reset the group'))) return;
       if (confirm('Delete ALL players and matches?') && confirm('Final confirmation — cannot be undone.')) {
         try {
@@ -2591,7 +2651,7 @@
     });
 
     document.getElementById('btnDelGroup').addEventListener('click', async () => {
-      if (S.viewMode) return;
+      if (S.viewMode || !S.isCreator) return;
       if (!(await requireAdminPin('delete this group permanently'))) return;
       if (!confirm(`Delete group "${S.name}" permanently?`)) return;
       try {
@@ -2600,6 +2660,13 @@
       } catch (error) {
         alert('Could not delete group: ' + error.message);
       }
+    });
+
+    document.getElementById('btnRemoveGroup').addEventListener('click', () => {
+      if (S.isCreator) return;
+      if (!confirm(`Remove "${S.name}" from this device? The shared group will not be deleted.`)) return;
+      DB.removeGroupFromDevice(S.slug);
+      location.href = location.origin + location.pathname;
     });
 
     document.getElementById('btnSwitch').addEventListener('click', () => { location.href = location.origin + location.pathname; });
@@ -4043,12 +4110,13 @@
     const sel = document.getElementById('tAddPlayerSel');
     sel.innerHTML = '<option value="">— Add player —</option>' + S.data.players.filter((p) => !cs.singles.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
     document.getElementById('tParticipantsList').innerHTML = cs.singles.map((pid) => `<span class="tour-pchip">${esc(getP(pid)?.name || '?')}<button data-rm-single="${pid}">×</button></span>`).join('') || '<span style="font-size:.78rem;color:var(--text-3)">No participants added yet (min 3).</span>';
-    const usedPids = new Set(cs.teams.flatMap((tm) => [tm.p1, tm.p2]));
+    const usedPids = new Set(cs.teams.flatMap((tm) => [tm.p1, tm.p2].filter(Boolean)));
     const availP = S.data.players.filter((p) => !usedPids.has(p.id));
     for (const sid of ['tTeamP1', 'tTeamP2']) {
       document.getElementById(sid).innerHTML = '<option value="">— Select —</option>' + availP.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
     }
-    document.getElementById('tTeamsList').innerHTML = cs.teams.map((tm, i) => `<span class="tour-pchip">${esc(getP(tm.p1)?.name || '?')} &amp; ${esc(getP(tm.p2)?.name || '?')}<button data-rm-team="${i}">×</button></span>`).join('') || '<span style="font-size:.78rem;color:var(--text-3)">No teams added yet (min 3 teams).</span>';
+    document.getElementById('tSoloPlayerSel').innerHTML = '<option value="">— Select player —</option>' + availP.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    document.getElementById('tTeamsList').innerHTML = cs.teams.map((tm, i) => `<span class="tour-pchip">${esc(getP(tm.p1)?.name || '?')}${tm.p2 ? ` &amp; ${esc(getP(tm.p2)?.name || '?')}` : ' (solo)'}<button data-rm-team="${i}">×</button></span>`).join('') || '<span style="font-size:.78rem;color:var(--text-3)">No teams added yet (min 2 entries).</span>';
 
     document.querySelectorAll('[data-rm-single]').forEach((b) => b.addEventListener('click', () => { cs.singles = cs.singles.filter((x) => x !== b.dataset.rmSingle); renderTournamentCreateForm(); }));
     document.querySelectorAll('[data-rm-team]').forEach((b) => b.addEventListener('click', () => { cs.teams.splice(parseInt(b.dataset.rmTeam, 10), 1); renderTournamentCreateForm(); }));
@@ -4109,6 +4177,11 @@
     const p1 = document.getElementById('tTeamP1').value, p2 = document.getElementById('tTeamP2').value;
     if (p1 && p2 && p1 !== p2) { S.tCreateState.teams.push({ p1, p2 }); renderTournamentCreateForm(); }
   });
+  document.getElementById('tAddSoloBtn').addEventListener('click', () => {
+    if (!S.tCreateState) S.tCreateState = { type: 'singles', format: 'bo3', singles: [], teams: [] };
+    const pid = document.getElementById('tSoloPlayerSel').value;
+    if (pid) { S.tCreateState.teams.push({ p1: pid, p2: null }); renderTournamentCreateForm(); }
+  });
   document.getElementById('btnCreateTournament').addEventListener('click', async () => {
     if (S.viewMode) return;
     if (!S.tCreateState) S.tCreateState = { type: 'singles', format: 'bo3', singles: [], teams: [] };
@@ -4121,8 +4194,11 @@
       if (cs.singles.length < 3) { errEl.innerHTML = '<p style="color:var(--danger);font-size:.78rem;margin-top:6px">Add at least 3 participants.</p>'; return; }
       participants = cs.singles.map((pid) => ({ id: pid, players: [pid] }));
     } else {
-      if (cs.teams.length < 3) { errEl.innerHTML = '<p style="color:var(--danger);font-size:.78rem;margin-top:6px">Add at least 3 teams.</p>'; return; }
-      participants = cs.teams.map((tm) => ({ id: [tm.p1, tm.p2].sort().join(':'), players: [tm.p1, tm.p2] }));
+      if (cs.teams.length < 2) { errEl.innerHTML = '<p style="color:var(--danger);font-size:.78rem;margin-top:6px">Add at least 2 team entries.</p>'; return; }
+      participants = cs.teams.map((tm) => {
+        const players = [tm.p1, tm.p2].filter(Boolean).sort();
+        return { id: players.join(':'), players };
+      });
     }
     const t = await createTournament(name, cs.type, cs.format, participants);
     document.getElementById('tNewName').value = '';

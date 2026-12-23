@@ -167,6 +167,10 @@
     const lPts = winA ? tB : tA;
     const pdb = sportBonuses.pointDiff ? ptDiffBonus(wPts, lPts) : 0;
     m.point_diff_bonus = pdb;
+    const sweepTarget = m.format === 'bo5' ? 3 : m.format === 'bo3' ? 2 : 0;
+    const sweepBonus = sweepTarget > 0 &&
+      (winA ? m.score_a : m.score_b) === sweepTarget &&
+      (winA ? m.score_b : m.score_a) === 0 ? 15 : 0;
 
     const avgA =
       m.team_a.reduce((s, id) => s + getPElo(getP(id), mtype, sportId), 0) / m.team_a.length;
@@ -214,8 +218,9 @@
       const strBonus = onWin && streak >= 2 ? streak * 3 : 0;
       const nilBonus = sportBonuses.sevenNil && onWin ? winnerNils * 15 : 0;
       const marginDelta = onWin ? pdb : -pdb;
+      const playerSweepBonus = onWin ? sweepBonus : 0;
 
-      const total = Math.round(baseDelta + udBonus + strBonus + nilBonus + marginDelta);
+      const total = Math.round(baseDelta + udBonus + strBonus + nilBonus + marginDelta + playerSweepBonus);
 
       m.elo_changes[pid] = total;
       m.bonuses[pid] = {
@@ -223,6 +228,7 @@
         streak: onWin && streak >= 2 ? streak : 0,
         seven_nil: onWin ? winnerNils : 0,
         pt_diff: pdb,
+        sweep: playerSweepBonus,
       };
       m.elo_breakdown[pid] = {
         kBase,
@@ -240,6 +246,7 @@
         streakBonus: strBonus,
         nilBonus,
         marginDelta,
+        sweepBonus: playerSweepBonus,
         total,
         isWin: onWin,
       };
@@ -328,13 +335,13 @@
 
   /**
    * Balanced Doubles Matchup Generator ("Who Plays Whom Next?")
-   * Given 4+ selected players, finds the fairest 2v2 court pairings using Doubles ELO.
+   * Given 3+ selected players, finds fair Doubles ELO pairings and rotates players out.
    */
   function generateBalancedDoubles(players, selectedIds, sportId = 'squash', recentMatches = []) {
     const pool = [...new Set(selectedIds)]
       .map((id) => players.find((p) => p.id === id))
       .filter(Boolean);
-    if (pool.length < 4) return [];
+    if (pool.length < 3) return [];
 
     const elo = (p) => getPElo(p, 'doubles', sportId);
     const pairKey = (a, b) => [a, b].sort().join('|');
@@ -364,8 +371,8 @@
 
     const repeatStats = (teamA, teamB) => {
       const teammateRepeats =
-        (teammateCounts.get(pairKey(teamA[0].id, teamA[1].id)) || 0) +
-        (teammateCounts.get(pairKey(teamB[0].id, teamB[1].id)) || 0);
+        (teamA.length === 2 ? teammateCounts.get(pairKey(teamA[0].id, teamA[1].id)) || 0 : 0) +
+        (teamB.length === 2 ? teammateCounts.get(pairKey(teamB[0].id, teamB[1].id)) || 0 : 0);
       let opponentRepeats = 0;
       for (const a of teamA) {
         for (const b of teamB) opponentRepeats += opponentCounts.get(pairKey(a.id, b.id)) || 0;
@@ -377,6 +384,38 @@
         repeatPenalty: Math.min(25, teammateRepeats * 18 + opponentRepeats * 5),
       };
     };
+
+    if (pool.length === 3) {
+      return pool
+        .map((solo, soloIndex) => {
+          const pair = pool.filter((_, index) => index !== soloIndex);
+          const avgA = elo(solo);
+          const avgB = (elo(pair[0]) + elo(pair[1])) / 2;
+          const winProbA = Math.round(expected(avgA, avgB) * 100);
+          const teamA = [solo];
+          const teamB = pair;
+          const repeats = repeatStats(teamA, teamB);
+          const diff = Math.abs(avgA - avgB);
+          return {
+            courts: [{
+              court: 1,
+              teamA,
+              teamB,
+              avgA: Math.round(avgA),
+              avgB: Math.round(avgB),
+              diff: Math.round(diff),
+              winProbA,
+              winProbB: 100 - winProbA,
+              ...repeats,
+            }],
+            sittingOut: [],
+            totalDiff: Math.round(diff),
+            ...repeats,
+            fairnessScore: Math.round(diff) + repeats.repeatPenalty,
+          };
+        })
+        .sort((a, b) => a.fairnessScore - b.fairnessScore || a.totalDiff - b.totalDiff);
+    }
 
     // For exactly 4 players, return all 3 distinct 2v2 splits ranked by fairness
     if (pool.length === 4) {
@@ -422,7 +461,7 @@
 
     // Keep the waitlist order for rotation, then ELO-seed players onto courts.
     const suggestions = [];
-    const rotations = activeCount === pool.length ? 1 : Math.min(8, pool.length);
+    const rotations = activeCount === pool.length ? 1 : pool.length;
 
     for (let rot = 0; rot < rotations; rot++) {
       const rotated = [...pool.slice(rot), ...pool.slice(0, rot)];
